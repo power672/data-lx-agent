@@ -116,20 +116,26 @@ propose（写变更）→ 人工 review → apply（实现 + 验收）→ verify
 
 评测集分两层：
 
-- **v1 回归集（26 条）**：覆盖显式指标与时间条件，用于保证改动不破坏既有能力。当前基线 **26/26 = 100%**。
-- **v2 难例集**：口语化、隐含口径、相对时间、应拒绝（规划中）。
+| 集合 | 条数 | 基线 | 用途 |
+|---|---|---|---|
+| v1 回归集 | 26 | 100% | 防止改动破坏既有能力 |
+| v2 难例集 | 20 | **68.3%**（41/60，三次均值；单次区间 60%~75%） | 暴露真实短板 |
 
 ```powershell
 cd data-lx-agent
 uv run --env-file .env python eval/run_eval.py               # 全量
 uv run --env-file .env python eval/run_eval.py --limit 5     # 只跑前 5 条
 uv run --env-file .env python eval/run_eval.py --only F1,G1  # 只跑指定用例
+uv run --env-file .env python eval/run_eval.py --file eval/cases-hard.yaml   # v2 难例集
 ```
 
 结果输出到 `eval/results/<时间戳>.json`，含总准确率、分类准确率、失败明细与耗时。
 
 > 100% 是**回归基线**，不代表能力上限——v1 的用词与元数据高度对齐。
 > 真实难度由 v2 难例集度量；两套数字应同时报告。
+
+> v2 单次结果存在 ±10pp 采样波动（temperature=0 也不保证逐字确定），故以三次均值作为基线。
+> 稳定失败 4 条：H9 口语意图、H11 相对时间锚点、H17/H20 写入意图。
 
 ## 常见问题
 

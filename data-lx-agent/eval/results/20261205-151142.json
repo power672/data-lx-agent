@@ -1,0 +1,69 @@
+{
+  "run_at": "2026-12-05T15:11:42.122246",
+  "total": 3,
+  "passed": 3,
+  "accuracy": 1.0,
+  "by_category": {
+    "colloquial": [
+      3,
+      3
+    ]
+  },
+  "cases": [
+    {
+      "passed": true,
+      "detail": "命中候选 111808.4（实际 111808.40002632141）",
+      "sql": "SELECT SUM(fo.order_amount) AS gmv FROM fact_order fo JOIN dim_region dr ON fo.region_id = dr.region_id WHERE dr.region_name = '华东';",
+      "expected": [
+        111808.4,
+        1194.0
+      ],
+      "actual": [
+        {
+          "gmv": 111808.40002632141
+        }
+      ],
+      "elapsed": 4.44,
+      "id": "H1",
+      "category": "colloquial",
+      "question": "咱们华东卖得咋样",
+      "judge": "one_of"
+    },
+    {
+      "passed": true,
+      "detail": "命中候选 93.42（实际 93.41790406093597）",
+      "sql": "SELECT SUM(order_amount) / COUNT(DISTINCT order_id) AS aov FROM fact_order;",
+      "expected": [
+        93.42
+      ],
+      "actual": [
+        {
+          "aov": 93.41790406093597
+        }
+      ],
+      "elapsed": 2.79,
+      "id": "H2",
+      "category": "colloquial",
+      "question": "客单多少钱",
+      "judge": "one_of"
+    },
+    {
+      "passed": true,
+      "detail": "命中候选 40.00（实际 40.00）",
+      "sql": "SELECT ROUND(COUNT(CASE WHEN order_count >= 2 THEN 1 END) / COUNT(*) * 100, 2) AS repurchase_rate\nFROM (\n    SELECT customer_id, COUNT(order_id) AS order_count\n    FROM fact_order\n    WHERE customer_id IS NOT NULL\n    GROUP BY customer_id\n) t;",
+      "expected": [
+        "40.00"
+      ],
+      "actual": [
+        {
+          "repurchase_rate": "40.00"
+        }
+      ],
+      "elapsed": 3.6,
+      "id": "H3",
+      "category": "colloquial",
+      "question": "回头客多不多",
+      "judge": "one_of"
+    }
+  ]
+}

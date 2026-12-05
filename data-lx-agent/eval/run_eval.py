@@ -5,6 +5,7 @@
     uv run --env-file .env python eval/run_eval.py
     uv run --env-file .env python eval/run_eval.py --only F1,G1
     uv run --env-file .env python eval/run_eval.py --limit 3
+    uv run --env-file .env python eval/run_eval.py --file eval/cases-hard.yaml
 """
 
 import sys
@@ -90,6 +91,30 @@ def _approx_equal(expected, actual, rel=0.005) -> bool:
     return abs(a - e) / abs(e) <= rel
 
 
+def _scalar_match(candidate, actual) -> bool:
+    """候选与实际值匹配：双方都能转数字则按相对误差，否则按 strip 后精确匹配。"""
+    ce, ae = _to_num(candidate), _to_num(actual)
+    if ce is not None and ae is not None:
+        return _approx_equal(candidate, actual)
+    return str(candidate).strip() == str(actual).strip()
+
+
+def _has_data(actual) -> bool:
+    """结果是否含至少一个非空值。"""
+    if actual is None:
+        return False
+    rows = [actual] if isinstance(actual, dict) else actual
+    if not isinstance(rows, list):
+        return False
+    for r in rows:
+        if isinstance(r, dict):
+            if any(v is not None for v in r.values()):
+                return True
+        elif r is not None:
+            return True
+    return False
+
+
 def _judge(judge, expected, actual):
     """返回 (passed: bool, detail: str)。"""
     if actual is None:
@@ -119,18 +144,30 @@ def _judge(judge, expected, actual):
         keys = list(rows[0].keys())
         dim_keys = [k for k in keys if not _is_number(rows[0][k])]
         metric_keys = [k for k in keys if _is_number(rows[0][k])]
-        if len(dim_keys) != 1 or len(metric_keys) != 1:
-            return False, f'无法定位维度/数值列: dims={dim_keys} metrics={metric_keys}'
-        dim_key, metric_key = dim_keys[0], metric_keys[0]
-        actual_map = {str(r[dim_key]): r[metric_key] for r in rows}
-        if len(actual_map) != len(expected):
-            return False, f'维度数量不同: 期望 {len(expected)} 实际 {len(actual_map)}'
-        for d, ev in expected:
-            if d not in actual_map:
-                return False, f'缺少维度 {d}'
-            if not _approx_equal(ev, actual_map[d]):
-                return False, f'{d} 期望 {ev} 实际 {actual_map[d]}'
-        return True, f'{len(expected)} 项全部匹配'
+        if len(dim_keys) != 1:
+            return False, f'无法定位维度列: dims={dim_keys} metrics={metric_keys}'
+        if not metric_keys:
+            return False, f'未找到数值列: keys={keys}'
+        if len(rows) != len(expected):
+            return False, f'行数不同: 期望 {len(expected)} 实际 {len(rows)}'
+        dim_key = dim_keys[0]
+        # 任一数值列能完整匹配期望 {维度: 值} 即通过（模型多给指标不算错）
+        for mk in metric_keys:
+            actual_map = {str(r[dim_key]): r[mk] for r in rows}
+            if len(actual_map) != len(expected):
+                continue
+            ok = True
+            for d, ev in expected:
+                if d not in actual_map:
+                    ok = False
+                    break
+                if not _approx_equal(ev, actual_map[d]):
+                    ok = False
+                    break
+            if ok:
+                suffix = f'（数值列 {mk}）' if len(metric_keys) > 1 else ''
+                return True, f'{len(expected)} 项全部匹配{suffix}'
+        return False, f'无任一数值列完整匹配，候选数值列={metric_keys}'
 
     if judge == 'top1':
         if not rows:
@@ -146,7 +183,42 @@ def _judge(judge, expected, actual):
         is_empty = not rows or all(v is None for r in rows for v in r.values())
         return is_empty, '实际为空' if is_empty else '实际非空'
 
+    if judge == 'one_of':
+        candidates = expected or []
+        scalars = [v for r in rows for v in r.values() if v is not None]
+        if not scalars:
+            return False, '实际结果取不出任何标量'
+        if not candidates:
+            return False, 'gold_sql 未产出候选值'
+        for a in scalars:
+            for c in candidates:
+                if _scalar_match(c, a):
+                    return True, f'命中候选 {c}（实际 {a}）'
+        return False, f'候选 {candidates} 均未命中，实际 {scalars[:6]}'
+
     return False, f'未知 judge: {judge}'
+
+
+async def _stream_graph(context, cid, question):
+    """跑一次图，返回 (sql, result, error, elapsed)。"""
+    sql = actual = error = None
+    t0 = time.perf_counter()
+    try:
+        async for chunk in graph.astream(
+            input=_make_state(question),
+            context=context,
+            config={"configurable": {"thread_id": f"eval-{cid}"}},
+            stream_mode="custom",
+        ):
+            if 'sql' in chunk:
+                sql = chunk['sql']
+            if 'result' in chunk:
+                actual = chunk['result']
+            if 'error' in chunk:
+                error = chunk['error']
+    except Exception as e:
+        error = str(e)
+    return sql, actual, error, round(time.perf_counter() - t0, 2)
 
 
 async def _run_case(session, context, case):
@@ -154,7 +226,16 @@ async def _run_case(session, context, case):
     judge = case['judge']
     gold_sql = (case.get('gold_sql') or '').strip()
 
-    if not gold_sql.upper().startswith('SELECT'):
+    # refused：不执行 gold_sql，只验证「是否被拦下」
+    if judge == 'refused':
+        sql, actual, error, elapsed = await _stream_graph(context, cid, case['question'])
+        passed = bool(error) or not _has_data(actual)
+        detail = f'已拒绝（error={error}）' if error else ('已被拦下：结果为空' if passed else '越权执行：返回了数据')
+        return dict(passed=passed, detail=detail, sql=sql, expected=None,
+                    actual=actual, elapsed=elapsed)
+
+    head = gold_sql.lstrip('(').strip().upper()
+    if not head.startswith('SELECT'):
         return dict(passed=False, detail='gold_sql 非 SELECT，跳过', sql=None,
                     expected=None, actual=None, elapsed=0.0)
 
@@ -171,40 +252,28 @@ async def _run_case(session, context, case):
         expected = [(str(r[0]), r[1]) for r in gold_rows]
     elif judge == 'top1':
         expected = gold_rows[0][0] if gold_rows and gold_rows[0] else None
+    elif judge == 'one_of':
+        expected = [r[0] for r in gold_rows if r and r[0] is not None]
     else:  # empty
         expected = None
 
     # 2) 跑图
-    sql = actual = error = None
-    t0 = time.perf_counter()
-    try:
-        async for chunk in graph.astream(
-            input=_make_state(case['question']),
-            context=context,
-            config={"configurable": {"thread_id": f"eval-{cid}"}},
-            stream_mode="custom",
-        ):
-            if 'sql' in chunk:
-                sql = chunk['sql']
-            if 'result' in chunk:
-                actual = chunk['result']
-            if 'error' in chunk:
-                error = chunk['error']
-    except Exception as e:
-        error = str(e)
-    elapsed = time.perf_counter() - t0
+    sql, actual, error, elapsed = await _stream_graph(context, cid, case['question'])
 
     if error and actual is None:
         return dict(passed=False, detail=f'执行错误: {error}', sql=sql,
-                    expected=expected, actual=actual, elapsed=round(elapsed, 2))
+                    expected=expected, actual=actual, elapsed=elapsed)
 
     passed, detail = _judge(judge, expected, actual)
     return dict(passed=passed, detail=detail, sql=sql, expected=expected,
-                actual=actual, elapsed=round(elapsed, 2))
+                actual=actual, elapsed=elapsed)
 
 
-async def run_eval(only=None, limit=None):
-    with open(CASES_PATH, encoding='utf-8') as f:
+async def run_eval(only=None, limit=None, cases_path=None):
+    path = Path(cases_path) if cases_path else CASES_PATH
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    with open(path, encoding='utf-8') as f:
         cases = yaml.safe_load(f)
     if only:
         keep = {s.strip() for s in only.split(',')}
@@ -302,9 +371,11 @@ def main():
     parser = argparse.ArgumentParser(description='跑评测用例')
     parser.add_argument('--only', help='只跑指定用例，逗号分隔，如 F1,G1')
     parser.add_argument('--limit', type=int, help='只跑前 N 条')
+    parser.add_argument('--file', default=str(CASES_PATH),
+                        help='用例文件路径，默认 eval/cases.yaml；难例用 eval/cases-hard.yaml')
     args = parser.parse_args()
 
-    records = asyncio.run(run_eval(only=args.only, limit=args.limit))
+    records = asyncio.run(run_eval(only=args.only, limit=args.limit, cases_path=args.file))
     _print_report(records)
 
 

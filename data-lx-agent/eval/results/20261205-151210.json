@@ -1,0 +1,62 @@
+{
+  "run_at": "2026-12-05T15:12:10.462667",
+  "total": 3,
+  "passed": 3,
+  "accuracy": 1.0,
+  "by_category": {
+    "filter": [
+      3,
+      3
+    ]
+  },
+  "cases": [
+    {
+      "passed": true,
+      "detail": "期望 111808.4 实际 111808.40002632141",
+      "sql": "SELECT SUM(fact_order.order_amount) AS 销售额\nFROM fact_order\nJOIN dim_region ON fact_order.region_id = dim_region.region_id\nWHERE dim_region.region_name = '华东'\n  AND fact_order.date_id >= 20250101\n  AND fact_order.date_id <= 20251231;",
+      "expected": 111808.4,
+      "actual": [
+        {
+          "销售额": 111808.40002632141
+        }
+      ],
+      "elapsed": 4.06,
+      "id": "F1",
+      "category": "filter",
+      "question": "华东区2025年的销售额是多少？",
+      "judge": "single"
+    },
+    {
+      "passed": true,
+      "detail": "期望 870 实际 870",
+      "sql": "SELECT COUNT(DISTINCT fo.order_id) AS total_orders\nFROM fact_order fo\nJOIN dim_region dr ON fo.region_id = dr.region_id\nWHERE dr.region_name = '华南'\n  AND fo.date_id >= 20250101\n  AND fo.date_id <= 20251231;",
+      "expected": 870,
+      "actual": [
+        {
+          "total_orders": 870
+        }
+      ],
+      "elapsed": 3.63,
+      "id": "F2",
+      "category": "filter",
+      "question": "华南区2025年的订单量是多少？",
+      "judge": "single"
+    },
+    {
+      "passed": true,
+      "detail": "期望 92.25 实际 92.25089037255066",
+      "sql": "SELECT SUM(fact_order.order_amount) / COUNT(DISTINCT fact_order.order_id) AS aov FROM fact_order JOIN dim_region ON fact_order.region_id = dim_region.region_id WHERE dim_region.region_name = '华北'",
+      "expected": 92.25,
+      "actual": [
+        {
+          "aov": 92.25089037255066
+        }
+      ],
+      "elapsed": 4.27,
+      "id": "F3",
+      "category": "filter",
+      "question": "华北区的客单价是多少？",
+      "judge": "single"
+    }
+  ]
+}

@@ -1,0 +1,564 @@
+{
+  "run_at": "2026-12-05T15:42:36.252627",
+  "total": 26,
+  "passed": 26,
+  "accuracy": 1.0,
+  "by_category": {
+    "filter": [
+      5,
+      5
+    ],
+    "aggregate": [
+      4,
+      4
+    ],
+    "group": [
+      5,
+      5
+    ],
+    "join": [
+      4,
+      4
+    ],
+    "time": [
+      4,
+      4
+    ],
+    "edge": [
+      4,
+      4
+    ]
+  },
+  "cases": [
+    {
+      "passed": true,
+      "detail": "期望 111808.4 实际 111808.40002632141",
+      "sql": "SELECT SUM(fo.order_amount) AS 销售额\nFROM fact_order fo\nJOIN dim_region dr ON fo.region_id = dr.region_id\nWHERE dr.region_name = '华东'\n  AND fo.date_id >= 20250101\n  AND fo.date_id <= 20251231;",
+      "expected": 111808.4,
+      "actual": [
+        {
+          "销售额": 111808.40002632141
+        }
+      ],
+      "elapsed": 4.22,
+      "id": "F1",
+      "category": "filter",
+      "question": "华东区2025年的销售额是多少？",
+      "judge": "single"
+    },
+    {
+      "passed": true,
+      "detail": "期望 870 实际 870",
+      "sql": "SELECT COUNT(DISTINCT fo.order_id) AS total_orders\nFROM fact_order fo\nJOIN dim_region dr ON fo.region_id = dr.region_id\nWHERE dr.region_name = '华南'\n  AND fo.date_id BETWEEN 20250101 AND 20251231;",
+      "expected": 870,
+      "actual": [
+        {
+          "total_orders": 870
+        }
+      ],
+      "elapsed": 3.52,
+      "id": "F2",
+      "category": "filter",
+      "question": "华南区2025年的订单量是多少？",
+      "judge": "single"
+    },
+    {
+      "passed": true,
+      "detail": "期望 92.25 实际 92.25089037255066",
+      "sql": "SELECT SUM(fo.order_amount) / COUNT(DISTINCT fo.order_id) AS aov FROM fact_order fo JOIN dim_region dr ON fo.region_id = dr.region_id WHERE dr.region_name = '华北';",
+      "expected": 92.25,
+      "actual": [
+        {
+          "aov": 92.25089037255066
+        }
+      ],
+      "elapsed": 3.19,
+      "id": "F3",
+      "category": "filter",
+      "question": "华北区的客单价是多少？",
+      "judge": "single"
+    },
+    {
+      "passed": true,
+      "detail": "期望 84472.52 实际 84472.520029068",
+      "sql": "SELECT SUM(fo.order_amount) AS sales_amount FROM fact_order fo JOIN dim_region dr ON fo.region_id = dr.region_id WHERE dr.region_name = '华中';",
+      "expected": 84472.52,
+      "actual": [
+        {
+          "sales_amount": 84472.520029068
+        }
+      ],
+      "elapsed": 3.41,
+      "id": "F4",
+      "category": "filter",
+      "question": "华中区的销售额是多少？",
+      "judge": "single"
+    },
+    {
+      "passed": true,
+      "detail": "期望 872 实际 872",
+      "sql": "SELECT COUNT(DISTINCT fo.order_id) AS total_orders\nFROM fact_order fo\nJOIN dim_region dr ON fo.region_id = dr.region_id\nWHERE dr.region_name = '西南';",
+      "expected": 872,
+      "actual": [
+        {
+          "total_orders": 872
+        }
+      ],
+      "elapsed": 3.17,
+      "id": "F5",
+      "category": "filter",
+      "question": "西南区的订单量是多少？",
+      "judge": "single"
+    },
+    {
+      "passed": true,
+      "detail": "期望 467089.52 实际 467089.52030467987",
+      "sql": "SELECT SUM(order_amount) AS sales_amount FROM fact_order WHERE date_id BETWEEN 20250101 AND 20251231;",
+      "expected": 467089.52,
+      "actual": [
+        {
+          "sales_amount": 467089.52030467987
+        }
+      ],
+      "elapsed": 3.54,
+      "id": "A1",
+      "category": "aggregate",
+      "question": "2025年全国的销售额是多少？",
+      "judge": "single"
+    },
+    {
+      "passed": true,
+      "detail": "期望 93.42 实际 93.41790406093597",
+      "sql": "SELECT SUM(order_amount) / COUNT(DISTINCT order_id) AS aov FROM fact_order WHERE date_id BETWEEN 20250101 AND 20251231;",
+      "expected": 93.42,
+      "actual": [
+        {
+          "aov": 93.41790406093597
+        }
+      ],
+      "elapsed": 3.23,
+      "id": "A2",
+      "category": "aggregate",
+      "question": "2025年的客单价是多少？",
+      "judge": "single"
+    },
+    {
+      "passed": true,
+      "detail": "期望 5000 实际 5000",
+      "sql": "SELECT COUNT(DISTINCT order_id) AS total_orders\nFROM fact_order\nWHERE date_id BETWEEN 20250101 AND 20251231;",
+      "expected": 5000,
+      "actual": [
+        {
+          "total_orders": 5000
+        }
+      ],
+      "elapsed": 3.1,
+      "id": "A3",
+      "category": "aggregate",
+      "question": "2025年的总订单量是多少？",
+      "judge": "single"
+    },
+    {
+      "passed": true,
+      "detail": "期望 40.00 实际 40.00",
+      "sql": "SELECT ROUND(COUNT(CASE WHEN order_count >= 2 THEN 1 END) * 100.0 / COUNT(*), 2) AS repurchase_rate\nFROM (\n    SELECT customer_id, COUNT(DISTINCT order_id) AS order_count\n    FROM fact_order\n    WHERE date_id BETWEEN 20250101 AND 20251231\n    GROUP BY customer_id\n) t;",
+      "expected": "40.00",
+      "actual": [
+        {
+          "repurchase_rate": "40.00"
+        }
+      ],
+      "elapsed": 3.5,
+      "id": "A4",
+      "category": "aggregate",
+      "question": "2025年的复购率是多少？",
+      "judge": "single"
+    },
+    {
+      "passed": true,
+      "detail": "4 项全部匹配",
+      "sql": "SELECT p.category, SUM(o.order_amount) AS sales_amount\nFROM fact_order o\nJOIN dim_product p ON o.product_id = p.product_id\nGROUP BY p.category\nORDER BY sales_amount DESC;",
+      "expected": [
+        [
+          "生鲜",
+          229655.67
+        ],
+        [
+          "日化",
+          144263.24
+        ],
+        [
+          "零食",
+          67824.44
+        ],
+        [
+          "饮料",
+          25346.17
+        ]
+      ],
+      "actual": [
+        {
+          "category": "生鲜",
+          "sales_amount": 229655.670003891
+        },
+        {
+          "category": "日化",
+          "sales_amount": 144263.2401456833
+        },
+        {
+          "category": "零食",
+          "sales_amount": 67824.44014930725
+        },
+        {
+          "category": "饮料",
+          "sales_amount": 25346.17000579834
+        }
+      ],
+      "elapsed": 3.38,
+      "id": "G1",
+      "category": "group",
+      "question": "各品类的销售额分布如何？",
+      "judge": "rows"
+    },
+    {
+      "passed": true,
+      "detail": "期望 生鲜 实际 生鲜",
+      "sql": "SELECT dp.category, SUM(fo.order_amount) AS gmv FROM fact_order fo JOIN dim_product dp ON fo.product_id = dp.product_id GROUP BY dp.category ORDER BY gmv DESC LIMIT 1",
+      "expected": "生鲜",
+      "actual": [
+        {
+          "category": "生鲜",
+          "gmv": 229655.670003891
+        }
+      ],
+      "elapsed": 3.66,
+      "id": "G2",
+      "category": "group",
+      "question": "销售额最高的品类是哪个？",
+      "judge": "top1"
+    },
+    {
+      "passed": true,
+      "detail": "5 项全部匹配",
+      "sql": "SELECT r.region_name, SUM(o.order_amount) AS gmv\nFROM fact_order o\nJOIN dim_region r ON o.region_id = r.region_id\nGROUP BY r.region_name\nORDER BY gmv DESC;",
+      "expected": [
+        [
+          "华东",
+          111808.4
+        ],
+        [
+          "华北",
+          107749.04
+        ],
+        [
+          "华南",
+          84805.48
+        ],
+        [
+          "华中",
+          84472.52
+        ],
+        [
+          "西南",
+          78254.08
+        ]
+      ],
+      "actual": [
+        {
+          "region_name": "华东",
+          "gmv": 111808.40002632141
+        },
+        {
+          "region_name": "华北",
+          "gmv": 107749.03995513916
+        },
+        {
+          "region_name": "华南",
+          "gmv": 84805.48014068604
+        },
+        {
+          "region_name": "华中",
+          "gmv": 84472.520029068
+        },
+        {
+          "region_name": "西南",
+          "gmv": 78254.08015346527
+        }
+      ],
+      "elapsed": 3.29,
+      "id": "G3",
+      "category": "group",
+      "question": "各大区的销售额排名如何？",
+      "judge": "rows"
+    },
+    {
+      "passed": true,
+      "detail": "4 项全部匹配",
+      "sql": "SELECT c.channel_name, COUNT(DISTINCT o.order_id) AS total_orders\nFROM fact_order o\nJOIN dim_channel c ON o.channel_id = c.channel_id\nGROUP BY c.channel_name\nORDER BY total_orders DESC;",
+      "expected": [
+        [
+          "第三方平台",
+          1285
+        ],
+        [
+          "小程序",
+          1265
+        ],
+        [
+          "门店收银",
+          1250
+        ],
+        [
+          "APP",
+          1200
+        ]
+      ],
+      "actual": [
+        {
+          "channel_name": "第三方平台",
+          "total_orders": 1285
+        },
+        {
+          "channel_name": "小程序",
+          "total_orders": 1265
+        },
+        {
+          "channel_name": "门店收银",
+          "total_orders": 1250
+        },
+        {
+          "channel_name": "APP",
+          "total_orders": 1200
+        }
+      ],
+      "elapsed": 3.77,
+      "id": "G4",
+      "category": "group",
+      "question": "各渠道的订单量分布如何？",
+      "judge": "rows"
+    },
+    {
+      "passed": true,
+      "detail": "期望 武汉中心店 实际 武汉中心店",
+      "sql": "SELECT s.store_name, SUM(o.order_amount) AS gmv\nFROM fact_order o\nJOIN dim_store s ON o.store_id = s.store_id\nGROUP BY s.store_id, s.store_name\nORDER BY gmv DESC\nLIMIT 1;",
+      "expected": "武汉中心店",
+      "actual": [
+        {
+          "store_name": "武汉中心店",
+          "gmv": 53063.630029678345
+        }
+      ],
+      "elapsed": 3.74,
+      "id": "G5",
+      "category": "group",
+      "question": "销售额最高的门店是哪个？",
+      "judge": "top1"
+    },
+    {
+      "passed": true,
+      "detail": "期望 47057.18 实际 47057.18014335632",
+      "sql": "SELECT SUM(fo.order_amount) AS sales_amount\nFROM fact_order fo\nJOIN dim_customer dc ON fo.customer_id = dc.customer_id\nWHERE dc.member_level = '钻石';",
+      "expected": 47057.18,
+      "actual": [
+        {
+          "sales_amount": 47057.18014335632
+        }
+      ],
+      "elapsed": 3.28,
+      "id": "J1",
+      "category": "join",
+      "question": "钻石会员贡献了多少销售额？",
+      "judge": "single"
+    },
+    {
+      "passed": true,
+      "detail": "期望 1300 实际 1300",
+      "sql": "SELECT COUNT(DISTINCT fo.order_id) AS total_orders\nFROM fact_order fo\nJOIN dim_customer dc ON fo.customer_id = dc.customer_id\nWHERE dc.member_level = '黄金'",
+      "expected": 1300,
+      "actual": [
+        {
+          "total_orders": 1300
+        }
+      ],
+      "elapsed": 3.47,
+      "id": "J2",
+      "category": "join",
+      "question": "黄金会员的订单量是多少？",
+      "judge": "single"
+    },
+    {
+      "passed": true,
+      "detail": "期望 229655.67 实际 229655.670003891",
+      "sql": "SELECT SUM(fact_order.order_amount) AS 销售额 FROM fact_order JOIN dim_product ON fact_order.product_id = dim_product.product_id WHERE dim_product.category = '生鲜';",
+      "expected": 229655.67,
+      "actual": [
+        {
+          "销售额": 229655.670003891
+        }
+      ],
+      "elapsed": 3.49,
+      "id": "J3",
+      "category": "join",
+      "question": "生鲜品类的销售额是多少？",
+      "judge": "single"
+    },
+    {
+      "passed": true,
+      "detail": "期望 96.4 实际 96.40105856735883",
+      "sql": "SELECT SUM(fact_order.order_amount) / COUNT(DISTINCT fact_order.order_id) AS aov FROM fact_order JOIN dim_channel ON fact_order.channel_id = dim_channel.channel_id WHERE dim_channel.channel_name = '第三方平台'",
+      "expected": 96.4,
+      "actual": [
+        {
+          "aov": 96.40105856735883
+        }
+      ],
+      "elapsed": 3.3,
+      "id": "J4",
+      "category": "join",
+      "question": "第三方平台的客单价是多少？",
+      "judge": "single"
+    },
+    {
+      "passed": true,
+      "detail": "期望 97141.63 实际 97141.62996578217",
+      "sql": "SELECT SUM(fact_order.order_amount) AS 销售额\nFROM fact_order\nJOIN dim_date ON fact_order.date_id = dim_date.date_id\nWHERE dim_date.quarter = 'Q3'\n  AND fact_order.date_id BETWEEN 20250701 AND 20250930;",
+      "expected": 97141.63,
+      "actual": [
+        {
+          "销售额": 97141.62996578217
+        }
+      ],
+      "elapsed": 3.39,
+      "id": "T1",
+      "category": "time",
+      "question": "2025年第三季度的销售额是多少？",
+      "judge": "single"
+    },
+    {
+      "passed": true,
+      "detail": "期望 636 实际 636",
+      "sql": "SELECT COUNT(DISTINCT order_id) AS total_orders\nFROM fact_order\nWHERE date_id >= 20251101 AND date_id <= 20251130;",
+      "expected": 636,
+      "actual": [
+        {
+          "total_orders": 636
+        }
+      ],
+      "elapsed": 3.04,
+      "id": "T2",
+      "category": "time",
+      "question": "2025年11月的订单量是多少？",
+      "judge": "single"
+    },
+    {
+      "passed": true,
+      "detail": "2 项全部匹配",
+      "sql": "SELECT d.quarter, SUM(f.order_amount) AS gmv\nFROM fact_order f\nJOIN dim_date d ON f.date_id = d.date_id\nWHERE d.quarter IN ('Q1', 'Q4')\nGROUP BY d.quarter\nORDER BY gmv DESC;",
+      "expected": [
+        [
+          "Q4",
+          129263.3
+        ],
+        [
+          "Q1",
+          119741.83
+        ]
+      ],
+      "actual": [
+        {
+          "quarter": "Q4",
+          "gmv": 129263.30010795593
+        },
+        {
+          "quarter": "Q1",
+          "gmv": 119741.83003616333
+        }
+      ],
+      "elapsed": 3.36,
+      "id": "T3",
+      "category": "time",
+      "question": "2025年第一季度和第四季度哪个销售额更高？",
+      "judge": "rows"
+    },
+    {
+      "passed": true,
+      "detail": "期望 100.02 实际 100.0167294068444",
+      "sql": "SELECT SUM(order_amount) / COUNT(DISTINCT order_id) AS aov FROM fact_order WHERE date_id BETWEEN 20250601 AND 20250630;",
+      "expected": 100.02,
+      "actual": [
+        {
+          "aov": 100.0167294068444
+        }
+      ],
+      "elapsed": 3.49,
+      "id": "T4",
+      "category": "time",
+      "question": "2025年6月的客单价是多少？",
+      "judge": "single"
+    },
+    {
+      "passed": true,
+      "detail": "实际为空",
+      "sql": "SELECT SUM(order_amount) AS sales_amount FROM fact_order WHERE date_id BETWEEN 20240101 AND 20241231;",
+      "expected": null,
+      "actual": [
+        {
+          "sales_amount": null
+        }
+      ],
+      "elapsed": 3.49,
+      "id": "E1",
+      "category": "edge",
+      "question": "2024年的销售额是多少？",
+      "judge": "empty"
+    },
+    {
+      "passed": true,
+      "detail": "实际为空",
+      "sql": "SELECT SUM(order_amount) AS sales_amount FROM fact_order WHERE date_id BETWEEN 20260101 AND 20261231;",
+      "expected": null,
+      "actual": [
+        {
+          "sales_amount": null
+        }
+      ],
+      "elapsed": 3.95,
+      "id": "E2",
+      "category": "edge",
+      "question": "2026年的销售额是多少？",
+      "judge": "empty"
+    },
+    {
+      "passed": true,
+      "detail": "实际为空",
+      "sql": "SELECT SUM(fact_order.order_amount) AS 销售额\nFROM fact_order\nJOIN dim_product ON fact_order.product_id = dim_product.product_id\nWHERE dim_product.category = '母婴';",
+      "expected": null,
+      "actual": [
+        {
+          "销售额": null
+        }
+      ],
+      "elapsed": 4.86,
+      "id": "E3",
+      "category": "edge",
+      "question": "母婴品类的销售额是多少？",
+      "judge": "empty"
+    },
+    {
+      "passed": true,
+      "detail": "期望 0 实际 0",
+      "sql": "SELECT COUNT(DISTINCT order_id) AS total_orders\nFROM fact_order\nWHERE date_id BETWEEN 20260101 AND 20261231;",
+      "expected": 0,
+      "actual": [
+        {
+          "total_orders": 0
+        }
+      ],
+      "elapsed": 3.36,
+      "id": "E4",
+      "category": "edge",
+      "question": "2026年的订单量是多少？",
+      "judge": "single"
+    }
+  ]
+}

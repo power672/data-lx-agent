@@ -37,7 +37,8 @@ cd data-lx-agent
 uv run python -c "from app.conf.app_config import app_config; print(app_config.db_dw)"
 uv run python test_agent_mock.py
 uv run --env-file .env python test_agent_e2e.py
-uv run --env-file .env python eval/run_eval.py    # 评测基线（26 条）
+uv run --env-file .env python eval/run_eval.py                          # v1 回归集（26 条）
+uv run --env-file .env python eval/run_eval.py --file eval/cases-hard.yaml  # v2 难例集（20 条）
 cd frontend; npm run dev    # 或 npm run build
 
 ## 目录速查
@@ -47,9 +48,9 @@ data-lx-agent/conf/  app_config.yaml（含 env 引用）/ meta_config.yaml
 data-lx-agent/frontend/  React + Echarts
 
 ## 当前状态
-- 已完成：第 5/6/7 章 + 三个升级 + harden-closeout + persist-conversations + init-version-control + add-readme + retail-rebrand + result-polish + eval-baseline（均已归档）
+- 已完成：第 5/6/7 章 + 三个升级 + harden-closeout + persist-conversations + init-version-control + add-readme + retail-rebrand + result-polish + eval-baseline + eval-hard-set（均已归档）
 - 智能体图固定 12 节点，节点数以 app/agent/graph.py 的 add_node 为准
 - 业务设定：自营连锁超市区域经营（5 大区 / 16 门店 / 30 商品 / 500 会员 / 5000 订单 / 6 指标）
-- 评测：v1 回归集 26 条，基线 100%（easy set，用于回归）；v2 难例集待建
+- 评测：v1 回归集 26 条 100%（回归护栏）；v2 难例集 20 条 68.3%（三次均值，区间 60~75%）
 - 会话数据存 MySQL `chat` 库；前端 thread_id 存 localStorage
-- 下一步：eval-hard-set（v2 难例集：口语化 / 隐含口径 / 相对时间 / 应拒绝）
+- 下一步：intent-guard（写入意图拒绝）→ eval-stability（采样方差）→ semantic-slots

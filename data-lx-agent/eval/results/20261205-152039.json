@@ -1,0 +1,194 @@
+{
+  "run_at": "2026-12-05T15:20:39.412020",
+  "total": 4,
+  "passed": 4,
+  "accuracy": 1.0,
+  "by_category": {
+    "group": [
+      3,
+      3
+    ],
+    "time": [
+      1,
+      1
+    ]
+  },
+  "cases": [
+    {
+      "passed": true,
+      "detail": "4 项全部匹配",
+      "sql": "SELECT p.category AS 品类, SUM(o.order_amount) AS 销售额\nFROM fact_order o\nJOIN dim_product p ON o.product_id = p.product_id\nGROUP BY p.category\nORDER BY 销售额 DESC;",
+      "expected": [
+        [
+          "生鲜",
+          229655.67
+        ],
+        [
+          "日化",
+          144263.24
+        ],
+        [
+          "零食",
+          67824.44
+        ],
+        [
+          "饮料",
+          25346.17
+        ]
+      ],
+      "actual": [
+        {
+          "品类": "生鲜",
+          "销售额": 229655.670003891
+        },
+        {
+          "品类": "日化",
+          "销售额": 144263.2401456833
+        },
+        {
+          "品类": "零食",
+          "销售额": 67824.44014930725
+        },
+        {
+          "品类": "饮料",
+          "销售额": 25346.17000579834
+        }
+      ],
+      "elapsed": 4.0,
+      "id": "G1",
+      "category": "group",
+      "question": "各品类的销售额分布如何？",
+      "judge": "rows"
+    },
+    {
+      "passed": true,
+      "detail": "5 项全部匹配",
+      "sql": "SELECT r.region_name, SUM(o.order_amount) AS gmv\nFROM fact_order o\nJOIN dim_region r ON o.region_id = r.region_id\nGROUP BY r.region_name\nORDER BY gmv DESC;",
+      "expected": [
+        [
+          "华东",
+          111808.4
+        ],
+        [
+          "华北",
+          107749.04
+        ],
+        [
+          "华南",
+          84805.48
+        ],
+        [
+          "华中",
+          84472.52
+        ],
+        [
+          "西南",
+          78254.08
+        ]
+      ],
+      "actual": [
+        {
+          "region_name": "华东",
+          "gmv": 111808.40002632141
+        },
+        {
+          "region_name": "华北",
+          "gmv": 107749.03995513916
+        },
+        {
+          "region_name": "华南",
+          "gmv": 84805.48014068604
+        },
+        {
+          "region_name": "华中",
+          "gmv": 84472.520029068
+        },
+        {
+          "region_name": "西南",
+          "gmv": 78254.08015346527
+        }
+      ],
+      "elapsed": 3.12,
+      "id": "G3",
+      "category": "group",
+      "question": "各大区的销售额排名如何？",
+      "judge": "rows"
+    },
+    {
+      "passed": true,
+      "detail": "4 项全部匹配",
+      "sql": "SELECT c.channel_name, COUNT(DISTINCT f.order_id) AS total_orders\nFROM fact_order f\nJOIN dim_channel c ON f.channel_id = c.channel_id\nGROUP BY c.channel_name\nORDER BY total_orders DESC;",
+      "expected": [
+        [
+          "第三方平台",
+          1285
+        ],
+        [
+          "小程序",
+          1265
+        ],
+        [
+          "门店收银",
+          1250
+        ],
+        [
+          "APP",
+          1200
+        ]
+      ],
+      "actual": [
+        {
+          "channel_name": "第三方平台",
+          "total_orders": 1285
+        },
+        {
+          "channel_name": "小程序",
+          "total_orders": 1265
+        },
+        {
+          "channel_name": "门店收银",
+          "total_orders": 1250
+        },
+        {
+          "channel_name": "APP",
+          "total_orders": 1200
+        }
+      ],
+      "elapsed": 3.35,
+      "id": "G4",
+      "category": "group",
+      "question": "各渠道的订单量分布如何？",
+      "judge": "rows"
+    },
+    {
+      "passed": true,
+      "detail": "2 项全部匹配",
+      "sql": "SELECT d.quarter, SUM(f.order_amount) AS gmv\nFROM fact_order f\nJOIN dim_date d ON f.date_id = d.date_id\nWHERE d.quarter IN ('Q1', 'Q4')\nGROUP BY d.quarter\nORDER BY gmv DESC;",
+      "expected": [
+        [
+          "Q4",
+          129263.3
+        ],
+        [
+          "Q1",
+          119741.83
+        ]
+      ],
+      "actual": [
+        {
+          "quarter": "Q4",
+          "gmv": 129263.30010795593
+        },
+        {
+          "quarter": "Q1",
+          "gmv": 119741.83003616333
+        }
+      ],
+      "elapsed": 3.7,
+      "id": "T3",
+      "category": "time",
+      "question": "2025年第一季度和第四季度哪个销售额更高？",
+      "judge": "rows"
+    }
+  ]
+}
