@@ -57,6 +57,7 @@ class DataAgentState(TypedDict):
     db_info: DBInfoState                        # 数据库环境信息
     sql: str                                    # 生成的 SQL
     error: str | None                           # 校验错误信息（None 表示无错）
+    blocked_reason: str | None                  # 写入意图拦截原因（None 表示未拦截）
     retry_count: int                            # 纠错重试计数（约束 L4）
     chat_history: list[dict]                    # 历史对话（多轮记忆，[{"query","sql"}]）
 

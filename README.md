@@ -25,6 +25,7 @@
 
 ```
 用户问题
+  → guard_intent（写入意图门禁，命中即拒绝）
   → 关键词抽取（jieba）
   → 三路并行召回：Qdrant 字段 / Qdrant 指标 / ES 维度取值
   → 融合去重 → 过滤表与指标 → 补充时间/数据库上下文
@@ -38,7 +39,7 @@
 | 层 | 选型 |
 |---|---|
 | 接口 | FastAPI + SSE |
-| 编排 | LangGraph（12 节点） |
+| 编排 | LangGraph（13 节点） |
 | 模型 | DeepSeek（langchain-deepseek） |
 | 向量 | Qdrant + BGE-large-zh（本地加载） |
 | 全文 | Elasticsearch 8（analysis-ik） |
@@ -119,7 +120,7 @@ propose（写变更）→ 人工 review → apply（实现 + 验收）→ verify
 | 集合 | 条数 | 基线 | 用途 |
 |---|---|---|---|
 | v1 回归集 | 26 | 100% | 防止改动破坏既有能力 |
-| v2 难例集 | 20 | **68.3%**（41/60，三次均值；单次区间 60%~75%） | 暴露真实短板 |
+| v2 难例集 | 20 | **80.0%**（48/60，三次一致） | 暴露真实短板 |
 
 ```powershell
 cd data-lx-agent
@@ -135,7 +136,10 @@ uv run --env-file .env python eval/run_eval.py --file eval/cases-hard.yaml   # v
 > 真实难度由 v2 难例集度量；两套数字应同时报告。
 
 > v2 单次结果存在 ±10pp 采样波动（temperature=0 也不保证逐字确定），故以三次均值作为基线。
-> 稳定失败 4 条：H9 口语意图、H11 相对时间锚点、H17/H20 写入意图。
+> 稳定失败 4 条：H9 口语意图、H10 多指标选错、H11/H13 相对时间锚点。
+> 经 intent-guard 改造后，refuse 类从 2/5 提升至 5/5；同一轮评测中采样方差由 ±15pp 收敛为 0。
+> 注意：本轮同时修改了 generate_sql 的 prompt，方差收敛的**归因**需由 eval-stability 单独验证
+> （H10/H13 从未被门禁拦截，却由抖动变为稳定失败，说明存在其他变量）。
 
 ## 常见问题
 

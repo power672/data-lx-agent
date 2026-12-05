@@ -133,6 +133,7 @@ def _make_state(query: str) -> DataAgentState:
         db_info={},
         sql="",
         error=None,
+        blocked_reason=None,
         retry_count=0,
         chat_history=[],
     )

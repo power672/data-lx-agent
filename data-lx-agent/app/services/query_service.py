@@ -55,6 +55,7 @@ def _build_state(query: str, chat_history: list[dict]) -> DataAgentState:
         db_info={},
         sql="",
         error=None,
+        blocked_reason=None,
         retry_count=0,
         chat_history=chat_history,
     )

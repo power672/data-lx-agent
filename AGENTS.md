@@ -48,9 +48,9 @@ data-lx-agent/conf/  app_config.yaml（含 env 引用）/ meta_config.yaml
 data-lx-agent/frontend/  React + Echarts
 
 ## 当前状态
-- 已完成：第 5/6/7 章 + 三个升级 + harden-closeout + persist-conversations + init-version-control + add-readme + retail-rebrand + result-polish + eval-baseline + eval-hard-set（均已归档）
-- 智能体图固定 12 节点，节点数以 app/agent/graph.py 的 add_node 为准
+- 已完成：第 5/6/7 章 + 三个升级 + harden-closeout + persist-conversations + init-version-control + add-readme + retail-rebrand + result-polish + eval-baseline + eval-hard-set + intent-guard（均已归档）
+- 智能体图固定 13 节点（含图入口的 guard_intent），节点数以 app/agent/graph.py 的 add_node 为准
 - 业务设定：自营连锁超市区域经营（5 大区 / 16 门店 / 30 商品 / 500 会员 / 5000 订单 / 6 指标）
-- 评测：v1 回归集 26 条 100%（回归护栏）；v2 难例集 20 条 68.3%（三次均值，区间 60~75%）
+- 评测：v1 回归集 26 条 100%（回归护栏）；v2 难例集 20 条 80.0%（48/60，三次一致）
 - 会话数据存 MySQL `chat` 库；前端 thread_id 存 localStorage
-- 下一步：intent-guard（写入意图拒绝）→ eval-stability（采样方差）→ semantic-slots
+- 下一步：semantic-slots（H9/H10 口径与指标选择）→ time-anchor（H11/H13 相对时间）→ eval-stability

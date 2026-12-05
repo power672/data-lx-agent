@@ -62,12 +62,13 @@
 - **C3**：字段语义角色必须支持 `primary_key` / `foreign_key` / `measure`（度量）/ `dimension`（维度），这是 NL2SQL 语义导航的核心。
 - **C4**：三路召回缺一不可 —— Qdrant（字段 + 指标向量）、ES（维度取值全文）、MySQL（元数据持久化）。
 
-### 约束 D · Agent 工作流（12 节点固定）
+### 约束 D · Agent 工作流（13 节点固定）
 
 工作流顺序与分支逻辑固定，不可随意增删节点：
 
 ```
-extract_keywords
+guard_intent（写意图门禁，命中即终止）
+  → extract_keywords
   → recall_column / recall_metric / recall_value（三路并行召回）
   → merge_retrieved_info
   → filter_metric + filter_table
@@ -78,7 +79,8 @@ extract_keywords
       └─ 失败 → correct_sql → execute_sql → END
 ```
 
-> 节点数以 app/agent/graph.py 的 add_node 为准（12 个）；validate_sql 失败走 correct_sql 回环。
+> 节点数以 app/agent/graph.py 的 add_node 为准（13 个）；validate_sql 失败走 correct_sql 回环。
+> 其中 guard_intent 位于图入口，命中写意图（改/删/授权/DDL）直接 END，不进入召回与生成。
 
 ### 约束 E · 接口与交互
 

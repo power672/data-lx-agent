@@ -50,7 +50,8 @@ def _make_state(query: str) -> DataAgentState:
     return DataAgentState(
         query=query, keywords=[], retrieved_columns=[], retrieved_metrics=[],
         retrieved_values=[], table_infos=[], metric_infos=[], date_info={},
-        db_info={}, sql='', error=None, retry_count=0, chat_history=[],
+        db_info={}, sql='', error=None, blocked_reason=None,
+        retry_count=0, chat_history=[],
     )
 
 

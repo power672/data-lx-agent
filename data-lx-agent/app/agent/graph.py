@@ -1,14 +1,17 @@
 """灵犀智能体图组装（graph.py）
 
-组装 12 节点 + 条件分支，编译为全局 graph 对象。
+组装 13 节点 + 条件分支，编译为全局 graph 对象。
 
 图结构：
-    START → extract_keywords
+    START → guard_intent
+          → [blocked_reason 非空] → END（拒绝写入请求，约束 intent-guard）
+          → [未拦截] → extract_keywords
           → {recall_column, recall_metric, recall_value}   # 三路并行召回
           → merge_retrieved_info
           → {filter_table, filter_metric}                  # 并行过滤
           → add_extra_context
           → generate_sql → validate_sql
+          → [blocked_reason 非空] → END（validate_sql 收到 REFUSE）
           → [error is None] → execute_sql → END
           → [error 非 None, retry_count < 3] → correct_sql → validate_sql（循环）
           → [retry_count >= 3] → END（终止，约束 L4）
@@ -26,6 +29,7 @@ from app.agent.nodes.extract_keywords import extract_keywords
 from app.agent.nodes.filter_metric import filter_metric
 from app.agent.nodes.filter_table import filter_table
 from app.agent.nodes.generate_sql import generate_sql
+from app.agent.nodes.guard_intent import guard_intent
 from app.agent.nodes.merge_retrieved_info import merge_retrieved_info
 from app.agent.nodes.recall_column import recall_column
 from app.agent.nodes.recall_metric import recall_metric
@@ -34,8 +38,17 @@ from app.agent.nodes.validate_sql import validate_sql
 from app.agent.state import DataAgentState
 
 
+def route_after_guard(state: DataAgentState) -> str:
+    """门禁后路由：命中写意图直接结束，否则进入正常召回流程。"""
+    if state.get("blocked_reason"):
+        return END
+    return "extract_keywords"
+
+
 def decide_next_node(state: DataAgentState) -> str:
     """条件路由：根据 error 与 retry_count 决定 validate_sql 后的去向。"""
+    if state.get("blocked_reason"):
+        return END  # 写意图拦截（含 REFUSE 兜底），不重试、不纠正
     if state.get("error") is None:
         return "execute_sql"
     if state.get("retry_count", 0) >= MAX_SQL_RETRY:
@@ -50,6 +63,7 @@ def build_graph():
     )
 
     # 添加节点
+    graph_builder.add_node("guard_intent", guard_intent)
     graph_builder.add_node("extract_keywords", extract_keywords)
     graph_builder.add_node("recall_column", recall_column)
     graph_builder.add_node("recall_metric", recall_metric)
@@ -63,8 +77,13 @@ def build_graph():
     graph_builder.add_node("correct_sql", correct_sql)
     graph_builder.add_node("execute_sql", execute_sql)
 
-    # 边：入口 → 关键词抽取 → 三路并行召回
-    graph_builder.add_edge(START, "extract_keywords")
+    # 边：入口 → 意图门禁 →（未拦截）关键词抽取 → 三路并行召回
+    graph_builder.add_edge(START, "guard_intent")
+    graph_builder.add_conditional_edges(
+        "guard_intent",
+        route_after_guard,
+        {"extract_keywords": "extract_keywords", END: END},
+    )
     graph_builder.add_edge("extract_keywords", "recall_column")
     graph_builder.add_edge("extract_keywords", "recall_metric")
     graph_builder.add_edge("extract_keywords", "recall_value")
