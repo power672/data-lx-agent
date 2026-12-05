@@ -1,0 +1,312 @@
+#!/usr/bin/env python
+"""评测执行器：跑标注用例，比对模型结果与标准 SQL 结果。
+
+用法：
+    uv run --env-file .env python eval/run_eval.py
+    uv run --env-file .env python eval/run_eval.py --only F1,G1
+    uv run --env-file .env python eval/run_eval.py --limit 3
+"""
+
+import sys
+from pathlib import Path
+
+# 让 `python eval/run_eval.py` 能 import app.*（sys.path[0] 是 eval/，需上溯到项目根）
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import argparse
+import asyncio
+import json
+import time
+from datetime import datetime
+from decimal import Decimal
+
+import yaml
+from sqlalchemy import text
+
+from app.agent.context import DataAgentContext
+from app.agent.graph import graph
+from app.agent.llm import get_llm
+from app.agent.state import DataAgentState
+from app.clients import (
+    dw_mysql_client_manager,
+    embedding_client_manager,
+    es_client_manager,
+    meta_mysql_client_manager,
+    qdrant_client_manager,
+)
+from app.repositories.es.value_es_repository import ValueEsRepository
+from app.repositories.mysql.dw.dw_mysql_repository import DWMysqlRepository
+from app.repositories.mysql.meta.meta_mysql_repository import MetaMysqlRepository
+from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
+from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
+
+CASES_PATH = Path(__file__).resolve().parent / 'cases.yaml'
+RESULTS_DIR = Path(__file__).resolve().parent / 'results'
+RESULTS_DIR.mkdir(exist_ok=True)
+
+
+def _make_state(query: str) -> DataAgentState:
+    return DataAgentState(
+        query=query, keywords=[], retrieved_columns=[], retrieved_metrics=[],
+        retrieved_values=[], table_infos=[], metric_infos=[], date_info={},
+        db_info={}, sql='', error=None, retry_count=0, chat_history=[],
+    )
+
+
+def _is_number(v) -> bool:
+    if isinstance(v, bool):
+        return False
+    if isinstance(v, (int, float, Decimal)):
+        return True
+    if isinstance(v, str):
+        try:
+            float(v.strip())
+            return True
+        except (ValueError, AttributeError):
+            return False
+    return False
+
+
+def _to_num(v):
+    if v is None:
+        return None
+    if isinstance(v, Decimal):
+        return float(v)
+    if isinstance(v, (int, float)):
+        return float(v)
+    try:
+        return float(str(v).strip())
+    except (ValueError, TypeError):
+        return None
+
+
+def _approx_equal(expected, actual, rel=0.005) -> bool:
+    e = _to_num(expected)
+    a = _to_num(actual)
+    if e is None or a is None:
+        return False
+    if e == 0:
+        return abs(a) <= 0.01
+    return abs(a - e) / abs(e) <= rel
+
+
+def _judge(judge, expected, actual):
+    """返回 (passed: bool, detail: str)。"""
+    if actual is None:
+        return False, '实际结果缺失'
+
+    if isinstance(actual, dict):
+        rows = [actual]
+    elif isinstance(actual, list):
+        rows = actual
+    else:
+        return False, f'实际结果类型异常: {type(actual)}'
+
+    if judge == 'single':
+        if not rows:
+            return False, '实际结果为空'
+        if len(rows) != 1:
+            return False, f'期望单行，实际 {len(rows)} 行'
+        row = rows[0]
+        if len(row) != 1:
+            return False, f'期望单列，实际 {len(row)} 列'
+        act = list(row.values())[0]
+        return _approx_equal(expected, act), f'期望 {expected} 实际 {act}'
+
+    if judge == 'rows':
+        if not rows:
+            return False, '实际结果为空'
+        keys = list(rows[0].keys())
+        dim_keys = [k for k in keys if not _is_number(rows[0][k])]
+        metric_keys = [k for k in keys if _is_number(rows[0][k])]
+        if len(dim_keys) != 1 or len(metric_keys) != 1:
+            return False, f'无法定位维度/数值列: dims={dim_keys} metrics={metric_keys}'
+        dim_key, metric_key = dim_keys[0], metric_keys[0]
+        actual_map = {str(r[dim_key]): r[metric_key] for r in rows}
+        if len(actual_map) != len(expected):
+            return False, f'维度数量不同: 期望 {len(expected)} 实际 {len(actual_map)}'
+        for d, ev in expected:
+            if d not in actual_map:
+                return False, f'缺少维度 {d}'
+            if not _approx_equal(ev, actual_map[d]):
+                return False, f'{d} 期望 {ev} 实际 {actual_map[d]}'
+        return True, f'{len(expected)} 项全部匹配'
+
+    if judge == 'top1':
+        if not rows:
+            return False, '实际结果为空'
+        row = rows[0]
+        dim_keys = [k for k in row.keys() if not _is_number(row[k])]
+        if not dim_keys:
+            return False, '无法定位维度列'
+        act = str(row[dim_keys[0]])
+        return act == str(expected), f'期望 {expected} 实际 {act}'
+
+    if judge == 'empty':
+        is_empty = not rows or all(v is None for r in rows for v in r.values())
+        return is_empty, '实际为空' if is_empty else '实际非空'
+
+    return False, f'未知 judge: {judge}'
+
+
+async def _run_case(session, context, case):
+    cid = case['id']
+    judge = case['judge']
+    gold_sql = (case.get('gold_sql') or '').strip()
+
+    if not gold_sql.upper().startswith('SELECT'):
+        return dict(passed=False, detail='gold_sql 非 SELECT，跳过', sql=None,
+                    expected=None, actual=None, elapsed=0.0)
+
+    # 1) 执行标准 SQL 得期望
+    try:
+        gold_rows = (await session.execute(text(gold_sql))).fetchall()
+    except Exception as e:
+        return dict(passed=False, detail=f'gold_sql 执行失败: {e}', sql=None,
+                    expected=None, actual=None, elapsed=0.0)
+
+    if judge == 'single':
+        expected = gold_rows[0][0] if gold_rows and gold_rows[0] else None
+    elif judge == 'rows':
+        expected = [(str(r[0]), r[1]) for r in gold_rows]
+    elif judge == 'top1':
+        expected = gold_rows[0][0] if gold_rows and gold_rows[0] else None
+    else:  # empty
+        expected = None
+
+    # 2) 跑图
+    sql = actual = error = None
+    t0 = time.perf_counter()
+    try:
+        async for chunk in graph.astream(
+            input=_make_state(case['question']),
+            context=context,
+            config={"configurable": {"thread_id": f"eval-{cid}"}},
+            stream_mode="custom",
+        ):
+            if 'sql' in chunk:
+                sql = chunk['sql']
+            if 'result' in chunk:
+                actual = chunk['result']
+            if 'error' in chunk:
+                error = chunk['error']
+    except Exception as e:
+        error = str(e)
+    elapsed = time.perf_counter() - t0
+
+    if error and actual is None:
+        return dict(passed=False, detail=f'执行错误: {error}', sql=sql,
+                    expected=expected, actual=actual, elapsed=round(elapsed, 2))
+
+    passed, detail = _judge(judge, expected, actual)
+    return dict(passed=passed, detail=detail, sql=sql, expected=expected,
+                actual=actual, elapsed=round(elapsed, 2))
+
+
+async def run_eval(only=None, limit=None):
+    with open(CASES_PATH, encoding='utf-8') as f:
+        cases = yaml.safe_load(f)
+    if only:
+        keep = {s.strip() for s in only.split(',')}
+        cases = [c for c in cases if c['id'] in keep]
+    if limit:
+        cases = cases[:limit]
+
+    meta_mysql_client_manager.init()
+    dw_mysql_client_manager.init()
+    qdrant_client_manager.init()
+    es_client_manager.init()
+    llm = get_llm()
+
+    records = []
+    try:
+        async with (
+            meta_mysql_client_manager.session_factory() as meta_session,
+            dw_mysql_client_manager.session_factory() as dw_session,
+        ):
+            context = DataAgentContext(
+                llm=llm,
+                embedding_client=embedding_client_manager.get_client(),
+                column_qdrant_repository=ColumnQdrantRepository(qdrant_client_manager.client),
+                metric_qdrant_repository=MetricQdrantRepository(qdrant_client_manager.client),
+                value_es_repository=ValueEsRepository(es_client_manager.client),
+                meta_mysql_repository=MetaMysqlRepository(meta_session),
+                dw_mysql_repository=DWMysqlRepository(dw_session),
+            )
+            for case in cases:
+                try:
+                    rec = await _run_case(dw_session, context, case)
+                except Exception as e:  # 单条异常不中断
+                    rec = dict(passed=False, detail=f'异常: {e}', sql=None,
+                               expected=None, actual=None, elapsed=0.0)
+                rec.update(id=case['id'], category=case['category'],
+                           question=case['question'], judge=case['judge'])
+                records.append(rec)
+                mark = 'PASS' if rec['passed'] else 'FAIL'
+                print(f"  [{mark}] {case['id']} {case['question']} ({rec['elapsed']}s) {rec['detail']}")
+    finally:
+        await meta_mysql_client_manager.close()
+        await dw_mysql_client_manager.close()
+        await qdrant_client_manager.close()
+        await es_client_manager.close()
+
+    return records
+
+
+def _print_report(records):
+    total = len(records)
+    passed = sum(1 for r in records if r['passed'])
+    accuracy = passed / total if total else 0.0
+
+    cats = {}
+    for r in records:
+        cats.setdefault(r['category'], [0, 0])
+        cats[r['category']][1] += 1
+        if r['passed']:
+            cats[r['category']][0] += 1
+
+    print('\n' + '=' * 60)
+    print(f'总准确率 {passed}/{total} = {accuracy * 100:.1f}%')
+    for c, (p, t) in cats.items():
+        print(f'  {c:12s} {p}/{t} ({(p / t * 100) if t else 0:.0f}%)')
+
+    fails = [r for r in records if not r['passed']]
+    if fails:
+        print('\n失败明细:')
+        for r in fails:
+            print(f"  {r['id']}  {r['question']}")
+            print(f"     期望 {r['expected']}  实际 {r['actual']}  {r['detail']}")
+            if r.get('sql'):
+                print(f"     SQL: {str(r['sql'])[:200]}")
+
+    times = sorted(r['elapsed'] for r in records)
+    if times:
+        p50 = times[len(times) // 2]
+        p90 = times[min(int(len(times) * 0.9), len(times) - 1)]
+        print(f'\n耗时: P50 {p50:.1f}s / P90 {p90:.1f}s')
+
+    out = {
+        'run_at': datetime.now().isoformat(),
+        'total': total,
+        'passed': passed,
+        'accuracy': round(accuracy, 4),
+        'by_category': {c: [p, t] for c, (p, t) in cats.items()},
+        'cases': records,
+    }
+    out_path = RESULTS_DIR / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
+    out_path.write_text(json.dumps(out, ensure_ascii=False, indent=2, default=str), encoding='utf-8')
+    print(f'\nJSON: {out_path}')
+
+
+def main():
+    parser = argparse.ArgumentParser(description='跑评测用例')
+    parser.add_argument('--only', help='只跑指定用例，逗号分隔，如 F1,G1')
+    parser.add_argument('--limit', type=int, help='只跑前 N 条')
+    args = parser.parse_args()
+
+    records = asyncio.run(run_eval(only=args.only, limit=args.limit))
+    _print_report(records)
+
+
+if __name__ == '__main__':
+    main()

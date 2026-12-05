@@ -112,6 +112,25 @@ propose（写变更）→ 人工 review → apply（实现 + 验收）→ verify
 4. **E4** 多轮记忆以 `thread_id` 区分，历史最多 5 轮
 5. **K1** 知识库构建幂等（清空重建，重复执行不产生重复数据）
 
+## 评测
+
+评测集分两层：
+
+- **v1 回归集（26 条）**：覆盖显式指标与时间条件，用于保证改动不破坏既有能力。当前基线 **26/26 = 100%**。
+- **v2 难例集**：口语化、隐含口径、相对时间、应拒绝（规划中）。
+
+```powershell
+cd data-lx-agent
+uv run --env-file .env python eval/run_eval.py               # 全量
+uv run --env-file .env python eval/run_eval.py --limit 5     # 只跑前 5 条
+uv run --env-file .env python eval/run_eval.py --only F1,G1  # 只跑指定用例
+```
+
+结果输出到 `eval/results/<时间戳>.json`，含总准确率、分类准确率、失败明细与耗时。
+
+> 100% 是**回归基线**，不代表能力上限——v1 的用词与元数据高度对齐。
+> 真实难度由 v2 难例集度量；两套数字应同时报告。
+
 ## 常见问题
 
 | 现象 | 原因与处理 |
