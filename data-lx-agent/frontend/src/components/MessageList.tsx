@@ -91,7 +91,7 @@ export function MessageList({
         <div className="text-4xl">📊</div>
         <p className="mt-3 text-sm text-slate-400">开始提问吧，比如：</p>
         <p className="mt-1 text-sm font-medium text-slate-500">
-          西南地区的旅游总收入是多少？
+          华东区2025年的销售额是多少？
         </p>
       </div>
     );

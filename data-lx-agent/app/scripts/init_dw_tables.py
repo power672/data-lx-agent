@@ -1,45 +1,67 @@
-"""临时脚本：在 dw 库建出 5 张模拟数仓表 + 插入示例数据
+"""临时脚本：在 dw 库建出 7 张模拟数仓表（连锁零售），只建表不插数据
 
-仅用于验证 T7/T8 的 repository 能从 dw 库读取表结构。验证后删除。
+数据由 T2 的 seed_dw_data.py 生成。
+管理连接使用 app_config.db_dw_admin（root），dw_reader 保持只读账号不变。
 """
 
 import asyncio
 
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
 
-from app.clients import dw_mysql_client_manager
+from app.conf.app_config import app_config
 
-# 5 张表 DDL（依据文档 2.2.2 表结构定义）
+# 建表 DDL：先维度表、后事实表（依据 specs/r1-schema-and-metrics.md）
 DDL = [
     """CREATE TABLE IF NOT EXISTS dim_date (
         date_id int primary key,
         year int,
         quarter varchar(2),
         month int,
-        day int
+        day int,
+        weekday varchar(10),
+        is_weekend tinyint
     )""",
     """CREATE TABLE IF NOT EXISTS dim_region (
         region_id varchar(20) primary key,
-        province varchar(50),
         region_name varchar(50),
+        province varchar(50),
         country varchar(50)
     )""",
     """CREATE TABLE IF NOT EXISTS dim_customer (
         customer_id varchar(20) primary key,
         customer_name varchar(50),
         gender varchar(10),
-        member_level varchar(20)
+        member_level varchar(20),
+        register_date int,
+        city varchar(50)
     )""",
     """CREATE TABLE IF NOT EXISTS dim_product (
         product_id varchar(20) primary key,
         product_name varchar(200),
         category varchar(50),
-        brand varchar(50)
+        brand varchar(50),
+        unit_price float
+    )""",
+    """CREATE TABLE IF NOT EXISTS dim_store (
+        store_id varchar(20) primary key,
+        store_name varchar(100),
+        city varchar(50),
+        region_id varchar(20),
+        store_type varchar(20),
+        open_date int
+    )""",
+    """CREATE TABLE IF NOT EXISTS dim_channel (
+        channel_id varchar(20) primary key,
+        channel_name varchar(50),
+        channel_type varchar(20)
     )""",
     """CREATE TABLE IF NOT EXISTS fact_order (
         order_id varchar(30) primary key,
         customer_id varchar(20),
         product_id varchar(20),
+        store_id varchar(20),
+        channel_id varchar(20),
         date_id int,
         region_id varchar(20),
         order_quantity int,
@@ -47,27 +69,37 @@ DDL = [
     )""",
 ]
 
-# 示例数据
-INSERT_SQL = [
-    "INSERT INTO dim_date VALUES (20250101, 2025, 'Q1', 1, 1), (20250102, 2025, 'Q1', 1, 2)",
-    "INSERT INTO dim_region VALUES ('R001', '四川', '西南', '中国'), ('R002', '浙江', '华东', '中国')",
-    "INSERT INTO dim_customer VALUES ('C001', '张三', '男', '黄金'), ('C002', '李四', '女', '钻石')",
-    "INSERT INTO dim_product VALUES ('P001', '丽江古城纯玩3日游', '跟团游', '携程旅行'), ('P002', '西湖一日游', '一日游', '飞猪旅行')",
-    "INSERT INTO fact_order VALUES ('ORD20250101001', 'C001', 'P001', 20250101, 'R001', 2, 1998.0), ('ORD20250101002', 'C002', 'P002', 20250102, 'R002', 1, 299.0)",
+# DROP 顺序：事实表 → 维度表（按依赖倒序）
+DROP_ORDER = [
+    "fact_order",
+    "dim_store",
+    "dim_channel",
+    "dim_customer",
+    "dim_product",
+    "dim_region",
+    "dim_date",
 ]
 
 
 async def main():
-    dw_mysql_client_manager.init()
-    async with dw_mysql_client_manager.session_factory() as session:
-        for ddl in DDL:
-            await session.execute(text(ddl))
-        for ins in INSERT_SQL:
-            await session.execute(text(ins))
-        await session.commit()
-        result = await session.execute(text("show tables"))
-        tables = [r[0] for r in result.fetchall()]
-        print("dw 库建表完成，现有表:", tables)
+    cfg = app_config.db_dw_admin
+    url = (
+        f"mysql+asyncmy://{cfg.user}:{cfg.password}"
+        f"@{cfg.host}:{cfg.port}/{cfg.database}?charset=utf8mb4"
+    )
+    engine = create_async_engine(url, pool_pre_ping=True)
+    try:
+        async with engine.begin() as conn:
+            # 建表前按依赖顺序清空旧表
+            for table in DROP_ORDER:
+                await conn.execute(text(f"DROP TABLE IF EXISTS {table}"))
+            for ddl in DDL:
+                await conn.execute(text(ddl))
+            result = await conn.execute(text("show tables"))
+            tables = [r[0] for r in result.fetchall()]
+            print("dw 库建表完成，现有表:", tables)
+    finally:
+        await engine.dispose()
 
 
 if __name__ == "__main__":

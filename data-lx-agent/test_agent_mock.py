@@ -157,7 +157,7 @@ async def test_normal_flow():
 
     chunks = []
     async for chunk in graph.astream(
-        input=_make_state("查询华南地区旅游收入"),
+        input=_make_state("查询华东区销售额"),
         context=_make_context(llm, validate_ok=True),
         config={"configurable": {"thread_id": "mock-normal-flow"}},
         stream_mode="custom",

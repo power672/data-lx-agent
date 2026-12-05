@@ -3,6 +3,7 @@
 import { useEffect, useRef } from 'react';
 import * as echarts from 'echarts';
 import { analyzeResult } from '../lib/chartMapping';
+import { formatNumber, isNumeric } from '../lib/format';
 
 function ResultTable({ rows }: { rows: Record<string, unknown>[] }) {
   if (rows.length === 0) return null;
@@ -25,14 +26,17 @@ function ResultTable({ rows }: { rows: Record<string, unknown>[] }) {
         <tbody>
           {rows.map((row, i) => (
             <tr key={i} className="hover:bg-slate-50">
-              {columns.map((c) => (
-                <td
-                  key={c}
-                  className="border-b border-slate-100 px-3 py-2 text-slate-700"
-                >
-                  {String(row[c] ?? '')}
-                </td>
-              ))}
+              {columns.map((c) => {
+                const v = row[c];
+                return (
+                  <td
+                    key={c}
+                    className="border-b border-slate-100 px-3 py-2 text-slate-700"
+                  >
+                    {isNumeric(v) ? formatNumber(v) : String(v ?? '')}
+                  </td>
+                );
+              })}
             </tr>
           ))}
         </tbody>
@@ -60,7 +64,7 @@ export function ChartPanel({ result }: { result: Record<string, unknown>[] | nul
       yAxis: {
         type: 'value',
         splitLine: { lineStyle: { color: '#f1f5f9' } },
-        axisLabel: { color: '#64748b' },
+        axisLabel: { color: '#64748b', formatter: (v: number) => formatNumber(v) },
       },
       series: [
         {
@@ -80,7 +84,11 @@ export function ChartPanel({ result }: { result: Record<string, unknown>[] | nul
           },
         },
       ],
-      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: 'shadow' },
+        valueFormatter: (v: unknown) => formatNumber(v),
+      },
       grid: { left: 56, right: 24, top: 32, bottom: 48 },
       // 呼吸感：弹性加载动画
       animationDuration: 1500,
@@ -96,9 +104,13 @@ export function ChartPanel({ result }: { result: Record<string, unknown>[] | nul
   }, [chartData]);
 
   if (view.type === 'empty') {
+    const text =
+      view.reason === 'null_value'
+        ? '该条件下无数据（聚合结果为空）'
+        : '查询没有返回任何记录';
     return (
       <div className="rounded-lg bg-white p-6 text-center text-sm text-slate-400">
-        （无结果）
+        {text}
       </div>
     );
   }
@@ -108,7 +120,7 @@ export function ChartPanel({ result }: { result: Record<string, unknown>[] | nul
       <div className="rounded-2xl bg-gradient-to-br from-indigo-50 to-white p-6 text-center shadow-md">
         <div className="text-sm text-slate-500">{view.label}</div>
         <div className="mt-2 bg-gradient-to-r from-indigo-600 to-violet-600 bg-clip-text text-5xl font-bold text-transparent">
-          {view.value}
+          {formatNumber(view.value)}
         </div>
       </div>
     );

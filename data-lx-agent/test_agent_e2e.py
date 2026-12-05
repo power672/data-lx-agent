@@ -1,11 +1,11 @@
-"""E2E 全链路测试脚本（真实环境）
+"""E2E 全链路测试脚本（真实环境 · 连锁零售）
 
 连接真实 MySQL / Qdrant / Elasticsearch + 真实 DeepSeek LLM，
-对多个典型业务问题进行端到端 NL2SQL 测试，流式输出执行进度与查询结果。
+对多个连锁零售典型业务问题进行端到端 NL2SQL 测试，流式输出执行进度与查询结果。
 
 前置条件：
 1. 已运行 `python -m app.scripts.build_meta_knowledge -c conf/meta_config.yaml` 构建知识库
-2. dw 库已有模拟数仓数据（`python -m app.scripts.init_dw_tables`）
+2. dw 库已有模拟数仓数据（`python -m app.scripts.init_dw_tables` + `seed_dw_data`）
 3. `conf/app_config.yaml` 中已填入真实 DeepSeek api_key
 
 运行方式：
@@ -32,14 +32,14 @@ from app.repositories.mysql.meta.meta_mysql_repository import MetaMysqlRepositor
 from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
 from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
 
-# 典型业务测试问题
+# 典型业务测试问题（连锁零售 · 自营超市）
 TEST_QUESTIONS = [
-    "西南地区的旅游总收入是多少？",
-    "哪个地区的订单量最大？",
-    "查询会员等级为钻石的用户的订单总金额。",
-    "统计各地区的旅游订单总金额，按金额从高到低排序。",
-    "2025年第一季度的旅游订单总数是多少？",
-    "跟团游类产品的订单总金额是多少？",
+    "华东区2025年的销售额是多少？",
+    "哪个品类的销售额最高？",
+    "钻石会员贡献了多少销售额？",
+    "各渠道的订单量分布如何？",
+    "2025年第三季度的客单价是多少？",
+    "复购率是多少？",
 ]
 
 

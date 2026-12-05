@@ -1,191 +1,110 @@
-# 元数据知识库同步配置
-# 指定待同步到 meta 库 / Qdrant / Elasticsearch 的表与指标信息
+# 元数据知识库同步配置（连锁零售 · 自营超市）
+# 口径约定：指标的 formula 与 unit 以文本形式写在 description 中，
+# 不新增结构字段（避免改动数据模型），LLM 从 description 读取口径。
+
 tables:
+  - name: dim_date
+    role: dim
+    description: 日期维度表，覆盖 2025 全年，用于按年、季度、月、星期分析销售趋势。
+    columns:
+      - { name: date_id,    role: primary_key, description: 日期唯一标识，格式yyyyMMdd，如20250101。, alias: [日期ID, 日期, 时间ID], sync: false }
+      - { name: year,       role: dimension,   description: 年份，如2025。, alias: [年, 年份, 年度], sync: false }
+      - { name: quarter,    role: dimension,   description: 季度，格式Q1-Q4。, alias: [季度, 季], sync: true }
+      - { name: month,      role: dimension,   description: 月份，1-12。, alias: [月, 月份, 月度], sync: false }
+      - { name: day,        role: dimension,   description: 日，1-31。, alias: [日, 天], sync: false }
+      - { name: weekday,    role: dimension,   description: 星期几，如Monday。, alias: [星期, 周几], sync: true }
+      - { name: is_weekend, role: dimension,   description: 是否周末，1为周末、0为工作日。, alias: [周末, 是否周末], sync: true }
+
   - name: dim_region
     role: dim
-    description: 旅游目的地地区维度表，用于描述旅游订单发生的地理区域信息，包含西南、华中、华东、华南、西北、华北六大区。
+    description: 大区维度表，描述门店所属的区域与省份，共5大区。
     columns:
-      - name: region_id
-        role: primary_key
-        description: 地区唯一标识，格式R001-R006。
-        alias: [ 地区ID, 区域ID, 目的地ID ]
-        sync: false
-
-      - name: province
-        role: dimension
-        description: 旅游目的地所在的省份名称。
-        alias: [ 省份, 省, 所在省份, 目的地省份 ]
-        sync: true
-
-      - name: region_name
-        role: dimension
-        description: 旅游目的地所属的大区名称，如西南、华东、华南等。
-        alias: [ 地区, 区域, 大区, 旅游大区 ]
-        sync: true
-
-      - name: country
-        role: dimension
-        description: 旅游目的地所属国家名称。
-        alias: [ 国家, 国家名称, 目的地国家 ]
-        sync: true
+      - { name: region_id,   role: primary_key, description: 大区唯一标识，格式R001-R005。, alias: [大区ID, 区域ID], sync: false }
+      - { name: region_name, role: dimension,   description: 大区名称，如华东、华南、西南、华北、华中。, alias: [大区, 区域, 地区, 片区], sync: true }
+      - { name: province,    role: dimension,   description: 大区所覆盖的省份或直辖市。, alias: [省份, 省], sync: true }
+      - { name: country,     role: dimension,   description: 大区所属国家。, alias: [国家, 国家名称], sync: true }
 
   - name: dim_customer
     role: dim
-    description: 游客维度表，描述下单游客的基本属性信息，包括姓名、性别和会员等级。
+    description: 会员维度表，描述超市会员的基本属性，包括等级、性别与所在城市。
     columns:
-      - name: customer_id
-        role: primary_key
-        description: 游客唯一标识，格式C001-C024。
-        alias: [ 游客ID, 用户ID, 客户ID ]
-        sync: false
-
-      - name: customer_name
-        role: dimension
-        description: 游客姓名。
-        alias: [ 游客姓名, 用户名称, 客户名称, 姓名 ]
-        sync: true
-
-      - name: gender
-        role: dimension
-        description: 游客性别。
-        alias: [ 性别, 游客性别 ]
-        sync: true
-
-      - name: member_level
-        role: dimension
-        description: 游客会员等级，包括钻石、铂金、黄金、白银、青铜五个等级。
-        alias: [ 会员等级, 用户等级, 游客等级, 会员级别 ]
-        sync: true
+      - { name: customer_id,   role: primary_key, description: 会员唯一标识，格式C0001-C0500。, alias: [会员ID, 用户ID, 客户ID], sync: false }
+      - { name: customer_name, role: dimension,   description: 会员姓名。, alias: [会员姓名, 客户名称, 姓名], sync: false }
+      - { name: gender,        role: dimension,   description: 性别，男或女。, alias: [性别], sync: true }
+      - { name: member_level,  role: dimension,   description: 会员等级，包括钻石、黄金、白银、普通。, alias: [会员等级, 用户等级, 会员级别], sync: true }
+      - { name: register_date, role: dimension,   description: 注册日期，格式yyyyMMdd。, alias: [注册日期, 入会日期], sync: false }
+      - { name: city,          role: dimension,   description: 会员所在城市。, alias: [城市, 所在城市, 会员城市], sync: true }
 
   - name: dim_product
     role: dim
-    description: 旅游产品维度表，描述旅游产品的基本属性信息，包括产品名称、品类和供应商。
+    description: 商品维度表，描述超市在售商品，涵盖生鲜、日化、零食、饮料四个品类。
     columns:
-      - name: product_id
-        role: primary_key
-        description: 旅游产品唯一标识，格式P001-P020。
-        alias: [ 产品ID, 商品ID, 旅游产品ID ]
-        sync: false
+      - { name: product_id,   role: primary_key, description: 商品唯一标识，格式P001-P030。, alias: [商品ID, 产品ID], sync: false }
+      - { name: product_name, role: dimension,   description: 商品名称，如有机蔬菜礼盒。, alias: [商品名称, 产品名称], sync: true }
+      - { name: category,     role: dimension,   description: 商品品类，包括生鲜、日化、零食、饮料。, alias: [品类, 分类, 商品类别], sync: true }
+      - { name: brand,        role: dimension,   description: 商品品牌。, alias: [品牌, 品牌名称], sync: true }
+      - { name: unit_price,   role: measure,     description: 商品标准单价，单位元。, alias: [单价, 售价, 商品单价], sync: false }
 
-      - name: product_name
-        role: dimension
-        description: 旅游产品名称，如"丽江古城纯玩3日游"。
-        alias: [ 产品名称, 商品名称, 旅游产品, 线路名称 ]
-        sync: true
-
-      - name: category
-        role: dimension
-        description: 旅游产品品类，包括跟团游、自由行、一日游等。
-        alias: [ 产品类别, 品类, 分类, 旅游类型 ]
-        sync: true
-
-      - name: brand
-        role: dimension
-        description: 旅游产品供应商/品牌，如携程旅行、飞猪旅行、途牛旅行等。
-        alias: [ 品牌, 供应商, 旅行社, 品牌名称 ]
-        sync: true
-
-  - name: dim_date
+  - name: dim_store
     role: dim
-    description: 时间维度表，用于按年、季度、月、日等多时间粒度进行旅游数据分析。
+    description: 门店维度表，描述连锁超市的线下门店，包括所属城市、大区与门店类型。
     columns:
-      - name: date_id
-        role: primary_key
-        description: 日期唯一标识，格式yyyyMMdd，如20250101。
-        alias: [ 日期ID, 日期, 时间ID ]
-        sync: false
+      - { name: store_id,   role: primary_key, description: 门店唯一标识，格式S001-S016。, alias: [门店ID, 店铺ID], sync: false }
+      - { name: store_name, role: dimension,   description: 门店名称。, alias: [门店, 店铺名称], sync: true }
+      - { name: city,       role: dimension,   description: 门店所在城市。, alias: [城市, 门店城市], sync: true }
+      - { name: region_id,  role: foreign_key, description: 关联大区维度表(dim_region)的外键。, alias: [大区ID, 区域ID], sync: false }
+      - { name: store_type, role: dimension,   description: 门店类型，包括旗舰店、标准店、社区店。, alias: [门店类型, 店铺类型], sync: true }
+      - { name: open_date,  role: dimension,   description: 门店开业日期，格式yyyyMMdd。, alias: [开业日期], sync: false }
 
-      - name: year
-        role: dimension
-        description: 年份，如2025。
-        alias: [ 年, 年份, 年度 ]
-        sync: false
-
-      - name: quarter
-        role: dimension
-        description: 季度，格式Q1、Q2等。
-        alias: [ 季度, 季 ]
-        sync: true
-
-      - name: month
-        role: dimension
-        description: 月份，1-12。
-        alias: [ 月, 月份, 月度 ]
-        sync: false
-
-      - name: day
-        role: dimension
-        description: 日，1-31。
-        alias: [ 日, 天, 日期号 ]
-        sync: false
+  - name: dim_channel
+    role: dim
+    description: 销售渠道维度表，描述订单来源渠道，包括门店收银、小程序、APP、第三方平台。
+    columns:
+      - { name: channel_id,   role: primary_key, description: 渠道唯一标识，格式CH01-CH04。, alias: [渠道ID], sync: false }
+      - { name: channel_name, role: dimension,   description: 渠道名称，如门店收银、小程序、APP、第三方平台。, alias: [渠道, 销售渠道, 下单渠道], sync: true }
+      - { name: channel_type, role: dimension,   description: 渠道类型，线下或线上。, alias: [渠道类型, 线上线下], sync: true }
 
   - name: fact_order
     role: fact
-    description: 旅游订单事实表，记录游客购买旅游产品的订单信息，包括预订人数和订单金额等核心指标。
+    description: 订单事实表，记录超市每一笔订单的商品、门店、渠道、会员与金额信息。
     columns:
-      - name: order_id
-        role: primary_key
-        description: 旅游订单唯一标识，格式ORD+日期+序号。
-        alias: [ 订单ID, 订单编号, 旅游订单号 ]
-        sync: false
-
-      - name: customer_id
-        role: foreign_key
-        description: 关联游客维度表(dim_customer)的外键，标识下单游客。
-        alias: [ 游客ID, 用户ID, 客户ID, 下单游客 ]
-        sync: false
-
-      - name: product_id
-        role: foreign_key
-        description: 关联旅游产品维度表(dim_product)的外键，标识购买的产品。
-        alias: [ 产品ID, 商品ID, 旅游产品ID, 购买产品 ]
-        sync: false
-
-      - name: date_id
-        role: foreign_key
-        description: 关联时间维度表(dim_date)的外键，标识订单下单日期。
-        alias: [ 日期, 下单日期, 订单日期, 旅游日期 ]
-        sync: false
-
-      - name: region_id
-        role: foreign_key
-        description: 关联地区维度表(dim_region)的外键，标识旅游目的地。
-        alias: [ 地区ID, 区域ID, 目的地ID, 旅游目的地 ]
-        sync: false
-
-      - name: order_quantity
-        role: measure
-        description: 订单中旅游产品的预订人数/购买数量。
-        alias: [ 预订人数, 购买数量, 出行人数, 人数, 销量 ]
-        sync: false
-
-      - name: order_amount
-        role: measure
-        description: 旅游订单总金额，单位为元。
-        alias: [ 销售额, 订单金额, 收入, 成交金额, 旅游消费 ]
-        sync: false
+      - { name: order_id,      role: primary_key, description: 订单唯一标识，格式ORD+日期+序号。, alias: [订单ID, 订单编号], sync: false }
+      - { name: customer_id,   role: foreign_key, description: 关联会员维度表(dim_customer)的外键。, alias: [会员ID, 用户ID, 下单会员], sync: false }
+      - { name: product_id,    role: foreign_key, description: 关联商品维度表(dim_product)的外键。, alias: [商品ID, 购买商品], sync: false }
+      - { name: store_id,      role: foreign_key, description: 关联门店维度表(dim_store)的外键。, alias: [门店ID, 下单门店], sync: false }
+      - { name: channel_id,    role: foreign_key, description: 关联渠道维度表(dim_channel)的外键。, alias: [渠道ID, 下单渠道], sync: false }
+      - { name: date_id,       role: foreign_key, description: 关联日期维度表(dim_date)的外键，标识下单日期。, alias: [日期, 下单日期, 订单日期], sync: false }
+      - { name: region_id,     role: foreign_key, description: 关联大区维度表(dim_region)的外键，冗余存储便于按大区聚合。, alias: [大区ID, 区域ID], sync: false }
+      - { name: order_quantity, role: measure,    description: 订单中商品的购买数量，单位件。, alias: [数量, 件数, 销量, 购买数量], sync: false }
+      - { name: order_amount,   role: measure,    description: 订单成交金额，单位元。, alias: [销售额, 金额, 成交金额, 消费金额], sync: false }
 
 metrics:
   - name: GMV
-    description: 全称Gross Merchandise Value，表示所有旅游订单的成交金额总和，反映旅游业务的总交易规模。
-    relevant_columns:
-      - fact_order.order_amount
-    alias: [ 成交总额, 订单总额, 旅游GMV, 总交易额, 总销售额 ]
+    description: 销售额（GMV），统计周期内所有订单的成交金额之和。口径 SUM(fact_order.order_amount)，单位：元。
+    relevant_columns: [ fact_order.order_amount ]
+    alias: [ 销售额, 营收, 流水, 成交总额, 总销售额, 销售总额 ]
 
   - name: AOV
-    description: 全称Average Order Value，表示所有旅游订单的平均成交金额，反映游客的单次消费水平。
-    relevant_columns:
-      - fact_order.order_amount
-    alias: [ 平均单价, 平均订单金额, 客单价, 人均消费, 订单均价 ]
+    description: 客单价（AOV），销售额除以订单数，反映单笔订单的平均金额。口径 SUM(fact_order.order_amount) / COUNT(DISTINCT fact_order.order_id)，单位：元。
+    relevant_columns: [ fact_order.order_amount, fact_order.order_id ]
+    alias: [ 客单价, 平均订单金额, 单笔均价, 平均消费 ]
 
   - name: total_orders
-    description: 旅游订单总数，反映旅游业务的总订单量。
-    relevant_columns:
-      - fact_order.order_id
-    alias: [ 订单总量, 总订单数, 下单次数, 订单量 ]
+    description: 订单量，统计周期内的去重订单数。口径 COUNT(DISTINCT fact_order.order_id)，单位：单。
+    relevant_columns: [ fact_order.order_id ]
+    alias: [ 订单数, 订单量, 下单次数, 订单总量 ]
 
-  - name: total_travelers
-    description: 旅游出行总人数，即所有订单的预订人数总和，反映旅游业务服务的总人次。
-    relevant_columns:
-      - fact_order.order_quantity
-    alias: [ 总出行人数, 服务人次, 游客总量, 总接待人数, 出游人次 ]
+  - name: customer_count
+    description: 客流人数，统计周期内产生订单的去重会员数。口径 COUNT(DISTINCT fact_order.customer_id)，单位：人。
+    relevant_columns: [ fact_order.customer_id ]
+    alias: [ 客流, 到店人数, 下单人数, 顾客数, 成交用户数 ]
+
+  - name: repurchase_rate
+    description: 复购率，统计周期内下单2次及以上的会员数占下单会员总数的比例。口径 COUNT(下单≥2次会员) / COUNT(下单会员)，单位：%。
+    relevant_columns: [ fact_order.customer_id, fact_order.order_id ]
+    alias: [ 复购率, 回头客比例, 二次购买率 ]
+
+  - name: category_penetration
+    description: 品类渗透率，购买某品类的会员数占全部下单会员数的比例。口径 COUNT(DISTINCT 购买该品类会员) / COUNT(DISTINCT 下单会员)，单位：%。
+    relevant_columns: [ dim_product.category, fact_order.product_id, fact_order.customer_id ]
+    alias: [ 渗透率, 品类渗透, 品类覆盖 ]

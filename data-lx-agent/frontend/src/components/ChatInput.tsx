@@ -23,7 +23,7 @@ export function ChatInput({
         value={input}
         onChange={(e) => setInput(e.target.value)}
         onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-        placeholder="请输入数据问题，例如：西南地区的旅游总收入是多少？"
+        placeholder="请输入业务问题，例如：华东区2025年的销售额是多少？"
         className="flex-1 rounded-xl border border-transparent px-3 py-2.5 text-sm outline-none transition focus:border-indigo-300 focus:bg-indigo-50/50"
       />
       <button

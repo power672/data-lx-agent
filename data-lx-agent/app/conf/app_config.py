@@ -76,6 +76,7 @@ class AppConfig:
     logging: LoggingConfig
     db_meta: DBConfig
     db_dw: DBConfig
+    db_dw_admin: DBConfig
     db_chat: DBConfig
     qdrant: QdrantConfig
     embedding: EmbeddingConfig

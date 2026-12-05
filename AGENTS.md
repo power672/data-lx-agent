@@ -1,7 +1,7 @@
 # 数仓灵犀 · 交接说明（给 AI 与新人）
 
 ## 项目一句话
-NL2SQL + RAG：中文提问 → 三路召回元数据 → LLM 生成 SQL → 校验/纠错 → 执行 → SSE 流式返回 → React 可视化。
+NL2SQL + RAG：面向连锁零售的区域经营问数，中文提问 → 三路召回元数据 → LLM 生成 SQL → 校验/纠错 → 执行 → SSE 流式返回 → React 可视化。
 
 ## 开始前必读（按顺序）
 1. `openspec/project.md` — 边界与 5 类铁律
@@ -46,7 +46,8 @@ data-lx-agent/conf/  app_config.yaml（含 env 引用）/ meta_config.yaml
 data-lx-agent/frontend/  React + Echarts
 
 ## 当前状态
-- 已完成：第 5/6/7 章 + 三个升级 + harden-closeout + persist-conversations（均已归档）
+- 已完成：第 5/6/7 章 + 三个升级 + harden-closeout + persist-conversations + init-version-control + add-readme + retail-rebrand + result-polish（均已归档）
 - 智能体图固定 12 节点，节点数以 app/agent/graph.py 的 add_node 为准
-- 会话数据存 MySQL `chat` 库（conversation / chat_turn），前端 thread_id 存 localStorage
-- 下一步：eval-baseline → init-version-control
+- 业务设定：自营连锁超市区域经营（5 大区 / 16 门店 / 30 商品 / 500 会员 / 5000 订单 / 6 指标）
+- 会话数据存 MySQL `chat` 库；前端 thread_id 存 localStorage
+- 下一步：eval-baseline
