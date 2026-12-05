@@ -1,0 +1,38 @@
+# 依赖与虚拟环境
+.venv/
+**/.venv/
+node_modules/
+**/node_modules/
+
+# 大文件与包缓存（绝不入库）
+models/
+npm-cache/
+npm-global/
+
+# 构建产物
+dist/
+**/dist/
+__pycache__/
+*.py[cod]
+
+# 日志
+logs/
+**/logs/
+*.log
+
+# 密钥
+.env
+.env.*
+!.env.example
+
+# Agent 本地状态
+.workbuddy/
+
+# 编辑器 / 系统
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# 教学文档（不入库）
+大模型项目之数仓灵犀.md

@@ -1,0 +1,61 @@
+# 数仓灵犀 基础服务编排（参考配置）
+# 用途：一键重置开发环境所需的基础服务
+# 包含：MySQL(meta/dw 双库) + Qdrant + Elasticsearch + Kibana
+# 说明：Embedding 已改为本地加载（HuggingFaceEmbeddings），不再依赖远程 embedding 服务
+# 端口说明：MySQL 3306 / Qdrant 6333+6334 / ES 9200 / Kibana 5601
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: data-lx-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: "123456"
+      TZ: Asia/Shanghai
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      # 初始化脚本：创建 meta 与 dw 两个库
+      - ./mysql/init:/docker-entrypoint-initdb.d
+    command: --default-authentication-plugin=mysql_native_password
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: data-lx-qdrant
+    restart: unless-stopped
+    ports:
+      - "6333:6333"   # REST API
+      - "6334:6334"   # gRPC
+    volumes:
+      - qdrant_data:/qdrant/storage
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.0
+    container_name: data-lx-es
+    restart: unless-stopped
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+    ports:
+      - "9200:9200"
+      - "9300:9300"
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.19.0
+    container_name: data-lx-kibana
+    restart: unless-stopped
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+    ports:
+      - "5601:5601"
+    depends_on:
+      - elasticsearch
+
+volumes:
+  mysql_data:
+  qdrant_data:
+  es_data:

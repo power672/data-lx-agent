@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>数仓灵犀 · 联调测试</title>
+<style>
+  :root {
+    --bg: #f5f7fa;
+    --card: #ffffff;
+    --primary: #4f46e5;
+    --primary-hover: #4338ca;
+    --text: #1f2937;
+    --muted: #6b7280;
+    --border: #e5e7eb;
+    --success: #16a34a;
+    --error: #dc2626;
+    --running: #2563eb;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 24px 16px;
+  }
+  .container { max-width: 880px; margin: 0 auto; }
+  h1 { font-size: 22px; font-weight: 700; margin-bottom: 4px; }
+  .subtitle { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
+
+  .query-box {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+    display: flex;
+    gap: 10px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+  }
+  #queryInput {
+    flex: 1;
+    padding: 11px 14px;
+    font-size: 15px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    outline: none;
+    transition: border-color .15s;
+  }
+  #queryInput:focus { border-color: var(--primary); }
+  #sendBtn {
+    padding: 11px 22px;
+    font-size: 15px;
+    font-weight: 600;
+    color: #fff;
+    background: var(--primary);
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background .15s;
+    white-space: nowrap;
+  }
+  #sendBtn:hover { background: var(--primary-hover); }
+  #sendBtn:disabled { background: #a5b4fc; cursor: not-allowed; }
+
+  .section { margin-top: 20px; }
+  .section-title {
+    font-size: 15px;
+    font-weight: 700;
+    margin-bottom: 10px;
+    color: var(--text);
+  }
+
+  /* 进度区 */
+  .steps {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 16px;
+    min-height: 48px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+  }
+  .step {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0;
+    font-size: 14px;
+    border-bottom: 1px dashed var(--border);
+  }
+  .step:last-child { border-bottom: none; }
+  .step .dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--success); flex-shrink: 0;
+  }
+  .step.running .dot { background: var(--running); }
+  .step.error .dot { background: var(--error); }
+  .step .text { flex: 1; }
+  .step.running .text { color: var(--running); font-weight: 600; }
+
+  /* 表格区 */
+  .table-wrap {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 16px;
+    min-height: 48px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+    overflow-x: auto;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td {
+    padding: 10px 12px;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+  }
+  th { background: #f9fafb; font-weight: 600; white-space: nowrap; }
+  tr:last-child td { border-bottom: none; }
+  .placeholder { color: var(--muted); font-size: 14px; }
+
+  /* 错误展示 */
+  .error-box {
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    color: var(--error);
+    border-radius: 8px;
+    padding: 12px 16px;
+    font-size: 14px;
+    margin-top: 10px;
+    display: none;
+  }
+
+  /* SQL 展示区（折叠） */
+  .sql-box {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+    overflow: hidden;
+  }
+  .sql-box summary {
+    padding: 12px 16px;
+    font-size: 15px;
+    font-weight: 700;
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text);
+  }
+  .sql-box summary::-webkit-details-marker { display: none; }
+  .sql-box summary::before {
+    content: '▸';
+    font-size: 12px;
+    transition: transform .15s;
+    color: var(--muted);
+  }
+  .sql-box[open] summary::before { transform: rotate(90deg); }
+
+  /* 代码编辑器样式 */
+  .sql-code-wrap {
+    position: relative;
+    background: #1e293b;
+    border-top: 1px solid var(--border);
+  }
+  .sql-code-wrap pre {
+    margin: 0;
+    padding: 16px;
+    padding-right: 90px;  /* 为右上角复制按钮留出空间，避免遮挡代码 */
+    overflow-x: auto;
+  }
+  .sql-code-wrap code {
+    font-family: "SF Mono", "Consolas", "Monaco", "Courier New", monospace;
+    font-size: 13px;
+    line-height: 1.6;
+    color: #e2e8f0;
+    white-space: pre-wrap;      /* 长 SQL 自动换行，不出现横向滚动条 */
+    word-break: break-all;      /* 超长无空格字符串强制断行 */
+  }
+  .copy-btn {
+    position: absolute;
+    right: 10px;
+    top: 10px;
+    padding: 5px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #cbd5e1;
+    background: rgba(30,41,59,0.85);
+    border: 1px solid rgba(255,255,255,0.2);
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all .15s;
+    z-index: 1;
+  }
+  .copy-btn:hover { background: rgba(255,255,255,0.2); color: #fff; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>数仓灵犀 · 联调测试</h1>
+  <p class="subtitle">NL2SQL + RAG 智能数据问答 · 后端地址 http://127.0.0.1:8000</p>
+
+  <!-- 输入区 -->
+  <div class="query-box">
+    <input id="queryInput" type="text" placeholder="请输入你的数据问题，例如：西南地区的旅游总收入是多少？" />
+    <button id="sendBtn" onclick="sendQuery()">发送</button>
+  </div>
+
+  <!-- 进度区 -->
+  <div class="section">
+    <div class="section-title">执行进度</div>
+    <div class="steps" id="stepsEl"><span class="placeholder">等待查询…</span></div>
+  </div>
+
+  <!-- SQL 展示区（默认折叠） -->
+  <div class="section">
+    <details class="sql-box" id="sqlDetails">
+      <summary>查看底层执行 SQL</summary>
+      <div class="sql-code-wrap">
+        <button class="copy-btn" id="copyBtn" onclick="copySql()">一键复制</button>
+        <pre><code id="sqlCode">等待生成 SQL…</code></pre>
+      </div>
+    </details>
+  </div>
+
+  <!-- 错误区 -->
+  <div class="error-box" id="errorEl"></div>
+
+  <!-- 表格区 -->
+  <div class="section">
+    <div class="section-title">查询结果</div>
+    <div class="table-wrap" id="tableEl"><span class="placeholder">结果将在此展示…</span></div>
+  </div>
+</div>
+
+<script>
+const API_URL = 'http://127.0.0.1:8000/api/query';
+
+// 会话标识：页面加载时生成，整个会话期间保持不变（多轮对话记忆）
+const threadId = crypto.randomUUID();
+
+const inputEl = document.getElementById('queryInput');
+const sendBtn = document.getElementById('sendBtn');
+const stepsEl = document.getElementById('stepsEl');
+const tableEl = document.getElementById('tableEl');
+const errorEl = document.getElementById('errorEl');
+const sqlDetails = document.getElementById('sqlDetails');
+const sqlCode = document.getElementById('sqlCode');
+const copyBtn = document.getElementById('copyBtn');
+
+// 回车发送
+inputEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !sendBtn.disabled) sendQuery();
+});
+
+function escapeHtml(str) {
+  const div = document.createElement('div');
+  div.textContent = String(str);
+  return div.innerHTML;
+}
+
+function resetDisplay() {
+  stepsEl.innerHTML = '';
+  tableEl.innerHTML = '<span class="placeholder">查询中…</span>';
+  errorEl.style.display = 'none';
+  // 重置 SQL 展示区（保持折叠）
+  sqlCode.textContent = '等待生成 SQL…';
+  copyBtn.textContent = '一键复制';
+  sqlDetails.open = false;
+}
+
+function addStep(text, status = 'running') {
+  if (stepsEl.querySelector('.placeholder')) stepsEl.innerHTML = '';
+  const step = document.createElement('div');
+  step.className = 'step ' + status;
+  step.innerHTML = `<span class="dot"></span><span class="text">${escapeHtml(text)}</span>`;
+  stepsEl.appendChild(step);
+}
+
+function finishLastStep(status) {
+  const steps = stepsEl.querySelectorAll('.step.running');
+  if (steps.length) {
+    steps[steps.length - 1].classList.remove('running');
+    steps[steps.length - 1].classList.add(status);
+  }
+}
+
+function renderTable(result) {
+  if (!Array.isArray(result) || result.length === 0) {
+    tableEl.innerHTML = '<span class="placeholder">（无结果）</span>';
+    return;
+  }
+  const columns = Object.keys(result[0]);
+  let html = '<table><thead><tr>';
+  columns.forEach(c => html += `<th>${escapeHtml(c)}</th>`);
+  html += '</tr></thead><tbody>';
+  result.forEach(row => {
+    html += '<tr>';
+    columns.forEach(c => html += `<td>${escapeHtml(row[c] ?? '')}</td>`);
+    html += '</tr>';
+  });
+  html += '</tbody></table>';
+  tableEl.innerHTML = html;
+}
+
+function showError(msg) {
+  errorEl.textContent = '错误：' + msg;
+  errorEl.style.display = 'block';
+  finishLastStep('error');
+}
+
+function handleData(data) {
+  if (data.stage) {
+    // 阶段进度：上一步标记成功，新步骤 running
+    finishLastStep('success');
+    addStep(data.stage, 'running');
+  } else if (data.sql) {
+    // 底层 SQL：更新到折叠区的代码块
+    sqlCode.textContent = data.sql;
+  } else if (Array.isArray(data.result)) {
+    // 最终结果：表格渲染
+    finishLastStep('success');
+    renderTable(data.result);
+  } else if (data.error) {
+    // 错误
+    showError(data.error);
+  }
+}
+
+async function copySql() {
+  const sql = sqlCode.textContent;
+  if (!sql || sql === '等待生成 SQL…') return;
+  try {
+    // 优先使用异步剪贴板 API
+    await navigator.clipboard.writeText(sql);
+  } catch (e) {
+    // file:// 协议下 clipboard API 不可用时的降级方案
+    const textarea = document.createElement('textarea');
+    textarea.value = sql;
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    document.execCommand('copy');
+    document.body.removeChild(textarea);
+  }
+  copyBtn.textContent = '已复制！';
+  setTimeout(() => { copyBtn.textContent = '一键复制'; }, 2000);
+}
+
+function handleSSEEvent(eventBlock) {
+  const lines = eventBlock.split('\n');
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('data:')) {
+      const jsonStr = trimmed.slice(5).trim();
+      if (!jsonStr) continue;
+      try {
+        handleData(JSON.parse(jsonStr));
+      } catch (e) {
+        console.warn('JSON 解析失败:', jsonStr);
+      }
+    }
+    // 忽略以 : 开头的心跳注释行（SSE ping）
+  }
+}
+
+async function sendQuery() {
+  const query = inputEl.value.trim();
+  if (!query) { alert('请输入查询问题'); return; }
+
+  resetDisplay();
+  sendBtn.disabled = true;
+
+  try {
+    const response = await fetch(API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: query, thread_id: threadId }),
+    });
+
+    if (!response.ok) {
+      throw new Error('HTTP ' + response.status + ' ' + response.statusText);
+    }
+    if (!response.body) {
+      throw new Error('浏览器不支持 ReadableStream');
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+
+      // SSE 事件以空行（\n\n）分隔
+      const events = buffer.split('\n\n');
+      buffer = events.pop();  // 最后一段可能是不完整事件，留待下次拼接
+
+      for (const eventBlock of events) {
+        if (eventBlock.trim()) handleSSEEvent(eventBlock);
+      }
+    }
+
+    // 处理最后可能残留的事件
+    if (buffer.trim()) handleSSEEvent(buffer);
+  } catch (err) {
+    showError(err.message || String(err));
+  } finally {
+    sendBtn.disabled = false;
+  }
+}
+</script>
+</body>
+</html>

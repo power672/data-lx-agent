@@ -1,0 +1,43 @@
+schema: spec-driven
+
+# Project context (optional)
+# Add only constraints that should guide OpenSpec artifacts and workflows.
+# Include constraints an agent cannot infer by reading the code.
+# Keep general project documentation and discoverable codebase facts out.
+# Example:
+#   context: |
+#     Designs and tasks must cover Windows, macOS, and Linux
+#     Write all artifacts in Spanish
+context: |
+  数仓灵犀项目必须遵守以下不可推断的硬约束（详见 openspec/project.md）：
+  - 生成的 SQL 只允许 SELECT，validate_sql 节点必须强制拦截一切 DML/DDL 语句；dw 库使用只读账号作为纵深防御。
+  - 技术栈锁定：FastAPI、SQLAlchemy、asyncmy、Qdrant、Elasticsearch、BGE(bge-large-zh-v1.5)、LangChain、LangGraph、DeepSeek、jieba、OmegaConf、Loguru、uv。
+  - MySQL 三库分离：meta（元数据）+ dw（数仓，只读）+ chat（会话数据）。元数据固定 4 表：table_info/column_info/metric_info/column_metric。
+  - 字段语义角色必须支持 primary_key/foreign_key/measure/dimension。
+  - Agent 工作流固定 12 节点，顺序与分支不可随意增删。
+  - 查询接口用 SSE 流式返回，响应字段名 stage/sql/result/error 不可更改（详见 openspec/specs/sse-protocol.md）。
+  - 多轮对话以 thread_id 区分会话，chat_history 从 MySQL 的 chat 库读取、最多 5 轮；MemorySaver 仅作运行时状态（详见 openspec/specs/conversation-storage.md）。
+  - 目录结构以 core + repositories 分层为准（clients 与 core 并存）。
+  - 所有 artifacts 使用简体中文编写。
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always state what is out of scope
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing

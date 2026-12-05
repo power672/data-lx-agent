@@ -1,0 +1,72 @@
+"""灵犀智能体图状态定义（约束 L1：强类型 TypedDict）
+
+State = 图运行过程中实时更新的「流动数据」。
+所有字段强类型，禁止裸 dict / Any。
+"""
+
+from typing import TypedDict
+
+from app.models.es.value_info_es import ValueInfoEs
+from app.models.qdrant.column_info_qdrant import ColumnInfoQdrant
+from app.models.qdrant.metric_info_qdrant import MetricInfoQdrant
+
+
+class ColumnInfoState(TypedDict):
+    name: str
+    type: str
+    role: str
+    examples: list
+    description: str
+    alias: list[str]
+
+
+class TableInfoState(TypedDict):
+    name: str
+    role: str
+    description: str
+    columns: list[ColumnInfoState]
+
+
+class MetricInfoState(TypedDict):
+    name: str
+    description: str
+    relevant_columns: list[str]
+    alias: list[str]
+
+
+class DateInfoState(TypedDict):
+    date: str
+    weekday: str
+    quarter: str
+
+
+class DBInfoState(TypedDict):
+    dialect: str
+    version: str
+
+
+class DataAgentState(TypedDict):
+    query: str                              # 用户查询
+    keywords: list[str]                     # 提取关键字列表
+    retrieved_columns: list[ColumnInfoQdrant]   # 召回列信息
+    retrieved_metrics: list[MetricInfoQdrant]   # 召回指标信息
+    retrieved_values: list[ValueInfoEs]         # 召回字段取值信息
+    table_infos: list[TableInfoState]           # 封装表信息
+    metric_infos: list[MetricInfoState]         # 封装指标信息
+    date_info: DateInfoState                    # 时间信息
+    db_info: DBInfoState                        # 数据库环境信息
+    sql: str                                    # 生成的 SQL
+    error: str | None                           # 校验错误信息（None 表示无错）
+    retry_count: int                            # 纠错重试计数（约束 L4）
+    chat_history: list[dict]                    # 历史对话（多轮记忆，[{"query","sql"}]）
+
+
+def format_chat_history(chat_history: list[dict]) -> str:
+    """将历史对话序列化为文本，供注入 Prompt（升级二：多轮记忆）。"""
+    if not chat_history:
+        return "（无历史对话，这是本次会话的第一轮提问）"
+    lines = []
+    for i, item in enumerate(chat_history, 1):
+        lines.append(f"{i}. 用户问题：{item.get('query', '')}")
+        lines.append(f"   生成 SQL：{item.get('sql', '')}")
+    return "\n".join(lines)

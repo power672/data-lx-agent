@@ -1,0 +1,108 @@
+"""灵犀智能体图组装（graph.py）
+
+组装 12 节点 + 条件分支，编译为全局 graph 对象。
+
+图结构：
+    START → extract_keywords
+          → {recall_column, recall_metric, recall_value}   # 三路并行召回
+          → merge_retrieved_info
+          → {filter_table, filter_metric}                  # 并行过滤
+          → add_extra_context
+          → generate_sql → validate_sql
+          → [error is None] → execute_sql → END
+          → [error 非 None, retry_count < 3] → correct_sql → validate_sql（循环）
+          → [retry_count >= 3] → END（终止，约束 L4）
+"""
+
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.constants import END, START
+from langgraph.graph import StateGraph
+
+from app.agent.context import DataAgentContext
+from app.agent.nodes.add_extra_context import add_extra_context
+from app.agent.nodes.correct_sql import MAX_SQL_RETRY, correct_sql
+from app.agent.nodes.execute_sql import execute_sql
+from app.agent.nodes.extract_keywords import extract_keywords
+from app.agent.nodes.filter_metric import filter_metric
+from app.agent.nodes.filter_table import filter_table
+from app.agent.nodes.generate_sql import generate_sql
+from app.agent.nodes.merge_retrieved_info import merge_retrieved_info
+from app.agent.nodes.recall_column import recall_column
+from app.agent.nodes.recall_metric import recall_metric
+from app.agent.nodes.recall_value import recall_value
+from app.agent.nodes.validate_sql import validate_sql
+from app.agent.state import DataAgentState
+
+
+def decide_next_node(state: DataAgentState) -> str:
+    """条件路由：根据 error 与 retry_count 决定 validate_sql 后的去向。"""
+    if state.get("error") is None:
+        return "execute_sql"
+    if state.get("retry_count", 0) >= MAX_SQL_RETRY:
+        return END  # 约束 L4：达到重试上限，终止
+    return "correct_sql"
+
+
+def build_graph():
+    """构建并编译智能体图。"""
+    graph_builder = StateGraph(
+        state_schema=DataAgentState, context_schema=DataAgentContext
+    )
+
+    # 添加节点
+    graph_builder.add_node("extract_keywords", extract_keywords)
+    graph_builder.add_node("recall_column", recall_column)
+    graph_builder.add_node("recall_metric", recall_metric)
+    graph_builder.add_node("recall_value", recall_value)
+    graph_builder.add_node("merge_retrieved_info", merge_retrieved_info)
+    graph_builder.add_node("filter_table", filter_table)
+    graph_builder.add_node("filter_metric", filter_metric)
+    graph_builder.add_node("add_extra_context", add_extra_context)
+    graph_builder.add_node("generate_sql", generate_sql)
+    graph_builder.add_node("validate_sql", validate_sql)
+    graph_builder.add_node("correct_sql", correct_sql)
+    graph_builder.add_node("execute_sql", execute_sql)
+
+    # 边：入口 → 关键词抽取 → 三路并行召回
+    graph_builder.add_edge(START, "extract_keywords")
+    graph_builder.add_edge("extract_keywords", "recall_column")
+    graph_builder.add_edge("extract_keywords", "recall_metric")
+    graph_builder.add_edge("extract_keywords", "recall_value")
+
+    # 三路召回 → 合并
+    graph_builder.add_edge("recall_column", "merge_retrieved_info")
+    graph_builder.add_edge("recall_metric", "merge_retrieved_info")
+    graph_builder.add_edge("recall_value", "merge_retrieved_info")
+
+    # 合并 → 并行过滤
+    graph_builder.add_edge("merge_retrieved_info", "filter_table")
+    graph_builder.add_edge("merge_retrieved_info", "filter_metric")
+
+    # 过滤 → 附加上下文
+    graph_builder.add_edge("filter_table", "add_extra_context")
+    graph_builder.add_edge("filter_metric", "add_extra_context")
+
+    # 附加上下文 → 生成 SQL → 校验
+    graph_builder.add_edge("add_extra_context", "generate_sql")
+    graph_builder.add_edge("generate_sql", "validate_sql")
+
+    # 条件分支：校验后根据 error / retry_count 路由
+    graph_builder.add_conditional_edges(
+        "validate_sql",
+        decide_next_node,
+        {"execute_sql": "execute_sql", "correct_sql": "correct_sql", END: END},
+    )
+
+    # 纠错循环：correct_sql → validate_sql
+    graph_builder.add_edge("correct_sql", "validate_sql")
+
+    # 执行 → 结束
+    graph_builder.add_edge("execute_sql", END)
+
+    # 编译图，注入 MemorySaver 做多轮对话记忆（升级二）
+    memory_saver = MemorySaver()
+    return graph_builder.compile(checkpointer=memory_saver)
+
+
+# 全局图对象
+graph = build_graph()

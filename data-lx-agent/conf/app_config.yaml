@@ -1,0 +1,49 @@
+logging:
+  file:
+    enable: true
+    level: INFO
+    path: logs
+    rotation: "10 MB"
+    retention: "7 days"
+  console:
+    enable: true
+    level: INFO
+
+db_meta:
+  host: localhost
+  port: 3306
+  user: root
+  password: 123456
+  database: meta
+
+db_dw:
+  host: localhost
+  port: 3306
+  user: dw_reader
+  password: 123456
+  database: dw
+
+db_chat:
+  host: localhost
+  port: 3306
+  user: root
+  password: 123456
+  database: chat
+
+qdrant:
+  host: localhost
+  port: 6333
+  embedding_size: 1024
+
+embedding:
+  model: BAAI/bge-large-zh-v1.5
+  model_path: E:/学习/智数/models/BAAI/bge-large-zh-v1___5
+
+es:
+  host: localhost
+  port: 9200
+  index_name: data_agent
+
+llm:
+  model_name: deepseek-chat
+  api_key: ${oc.env:DEEPSEEK_API_KEY,""}
