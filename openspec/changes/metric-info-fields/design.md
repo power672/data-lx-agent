@@ -78,6 +78,10 @@ meta_config.yaml (MetricConfig)
 ```
 
 **幂等要求**：第二次运行输出"7 列已存在，回填 0 行"，且不报错。
+
+> **为什么回填常见是 0 行**：`enabled/version` 带 `NOT NULL DEFAULT 1`，`ADD COLUMN` 时 MySQL 已把旧行填成 1，
+> 后续 `UPDATE ... WHERE IS NULL` 自然命中 0 行。**回填语句只作兜底，不作为验收指标**；
+> 验收看的是「旧 6 行 `enabled=1 / version=1`」这个结果，而不是回填计数。
 **禁止**：用 `DROP TABLE` 重建（会丢旧 6 行指标）。
 
 ---
@@ -103,7 +107,7 @@ SELECT column_name, column_type, is_nullable, column_default
 FROM information_schema.columns
 WHERE table_schema='meta' AND table_name='metric_info' ORDER BY ordinal_position;"
 
-# ② 旧行回填（期望 6 行，全部 enabled=1 / version=1）
+# ② 旧数据结果（期望 6 行，全部 enabled=1 / version=1；这不是回填计数）
 docker exec -i data-lx-mysql mysql -uroot -p123456 -N -e "
 SELECT COUNT(*) total, SUM(enabled=1) en, SUM(version=1) ver FROM meta.metric_info;"
 

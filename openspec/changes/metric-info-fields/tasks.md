@@ -46,8 +46,10 @@ Select-String -Path openspec\specs\metric-governance.md -Pattern 'disabled_reaso
 **验收**
 ```powershell
 cd data-lx-agent
-uv run python -m app.scripts.migrate_metric_info_fields   # 第一次：新增 7 列，回填 6 行
-uv run python -m app.scripts.migrate_metric_info_fields   # 第二次：已存在 7 列，回填 0 行
+uv run python -m app.scripts.migrate_metric_info_fields
+# 第一次：新增 7 列；回填 0 行（NOT NULL DEFAULT 1 已在 ADD 时填好旧行，属正常，不是漏回填）
+uv run python -m app.scripts.migrate_metric_info_fields
+# 第二次：新增 0 列、7 列已存在、回填 0 行（幂等）
 ```
 **证据**：两次运行原文 + 输出
 
