@@ -93,6 +93,19 @@
 - **C2**：元数据 4 张表固定 —— `table_info`、`column_info`、`metric_info`、`column_metric`。表名与表数不变；**允许加列**，加列须走变更。当前 `metric_info` 含 7 个扩展列（B3）。
 - **C3**：字段语义角色必须支持 `primary_key` / `foreign_key` / `measure`（度量）/ `dimension`（维度），这是 NL2SQL 语义导航的核心。
 - **C4**：三路召回缺一不可 —— Qdrant（字段 + 指标向量）、ES（维度取值全文）、MySQL（元数据持久化）。
+- **C5（数仓模型固定）**：模拟数仓 `dw` 固定为 14 张表 ——
+  `dim_org` / `dim_store` / `dim_product` / `dim_member` / `dim_date` / `dim_channel`、
+  `fact_order` / `fact_order_line`、`dws_store_day` / `dws_store_cate_day`、
+  `ads_store_week` / `ads_store_month`、`fact_target` / `snapshot_inventory`。
+  金额列一律 `DECIMAL(18,2)`；日期一律经 `dim_date` 关联，不得对日期做字符串运算。
+  组织树固定 4 层（总部 / 大区 / 省区 / 城市），门店只挂城市层；
+  取某节点下的全部门店，一律用 `dim_org.path` 前缀匹配（如 `o.path LIKE '/HQ/R01/%'`），
+  **不得用 `parent_id` 过滤门店**（parent_id 只表达树结构，其子节点是大区/省区，不是门店）。
+- **C6（时间口径）**：周为 ISO 自然周（周一至周日，跨年按 ISO 8601），月/年为自然月/自然年。
+  周/月/年统计必须使用 `dim_date.week_key` / `month_key` / `year_key`，
+  不得用 `date_id` 区间近似。同比用「可比日」（本月 1 日至今 vs 去年同月 1 日至同日）；
+  YTD 为年初至今。相对时间（上周/本月/今年）由服务端解析，不依赖模型推算
+  （实现待 semantic-slots）。
 
 ### 约束 D · 工作流可预测
 
