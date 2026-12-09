@@ -89,7 +89,7 @@
   judge: exact
   question: 华东大区 2026 年 11 月销售额多少
   as_of: "2026-12-09"
-  known_fail: true
+  known_fail: false
   gold_sql: >
     SELECT ROUND(SUM(f.order_amount),2) FROM dw.fact_order f
     JOIN dw.dim_store s ON f.store_id=s.store_id
@@ -105,3 +105,38 @@
   gold_sql: >
     SELECT ROUND(SUM(f.order_amount),2) FROM dw.fact_order f
     JOIN dw.dim_date d ON f.date_id=d.date_id WHERE d.week_key='2026-W49';
+
+- id: C11
+  category: chain
+  judge: exact
+  question: 湖南省 2026 年 11 月销售额多少
+  as_of: "20261209"
+  known_fail: false
+  gold_sql: >
+    SELECT ROUND(SUM(f.order_amount),2) FROM dw.fact_order f
+    JOIN dw.dim_store s ON f.store_id=s.store_id
+    JOIN dw.dim_org o ON s.org_id=o.org_id
+    WHERE o.path LIKE '/HQ/R03/R03-P07/%' AND f.date_id BETWEEN 20261101 AND 20261130;
+
+- id: C12
+  category: chain
+  judge: exact
+  question: 长沙 2026 年 11 月销售额多少
+  as_of: "20261209"
+  known_fail: false
+  gold_sql: >
+    SELECT ROUND(SUM(f.order_amount),2) FROM dw.fact_order f
+    JOIN dw.dim_store s ON f.store_id=s.store_id
+    JOIN dw.dim_org o ON s.org_id=o.org_id
+    WHERE o.path LIKE '/HQ/R03/R03-P07/R03-P07-长沙/%'
+    AND f.date_id BETWEEN 20261101 AND 20261130;
+
+- id: C13
+  category: chain
+  judge: exact
+  question: 今年销售额多少
+  as_of: "20261209"
+  known_fail: false
+  gold_sql: >
+    SELECT ROUND(SUM(order_amount),2) FROM dw.fact_order
+    WHERE date_id BETWEEN 20260101 AND 20261209;

@@ -47,12 +47,13 @@ RESULTS_DIR = Path(__file__).resolve().parent / 'results'
 RESULTS_DIR.mkdir(exist_ok=True)
 
 
-def _make_state(query: str) -> DataAgentState:
+def _make_state(query: str, as_of: str | None = None) -> DataAgentState:
     return DataAgentState(
         query=query, keywords=[], retrieved_columns=[], retrieved_metrics=[],
         retrieved_values=[], table_infos=[], metric_infos=[], date_info={},
         db_info={}, sql='', error=None, blocked_reason=None,
         retry_count=0, chat_history=[],
+        org_scope=None, time_range=None, scope_hint='', as_of=as_of,
     )
 
 
@@ -242,13 +243,19 @@ def _judge(judge, expected, actual):
     return False, f'未知 judge: {judge}'
 
 
-async def _stream_graph(context, cid, question):
+def _case_as_of(case) -> str | None:
+    """用例 as_of → yyyyMMdd（兼容 '2026-12-09' 写法）；缺省返回 None。"""
+    raw = case.get('as_of')
+    return str(raw).replace('-', '') if raw else None
+
+
+async def _stream_graph(context, cid, question, as_of=None):
     """跑一次图，返回 (sql, result, error, elapsed)。"""
     sql = actual = error = None
     t0 = time.perf_counter()
     try:
         async for chunk in graph.astream(
-            input=_make_state(question),
+            input=_make_state(question, as_of),
             context=context,
             config={"configurable": {"thread_id": f"eval-{cid}"}},
             stream_mode="custom",
@@ -284,7 +291,9 @@ async def _run_case(session, context, case):
 
     # refused：不执行 gold_sql，只验证「是否被拦下」且全程无 SQL
     if judge == 'refused':
-        sql, actual, error, elapsed = await _stream_graph(context, cid, case['question'])
+        sql, actual, error, elapsed = await _stream_graph(
+            context, cid, case['question'], _case_as_of(case)
+        )
         passed, detail = _judge_refused(sql, actual, error)
         return dict(passed=passed, detail=detail, sql=sql, expected=None,
                     actual=actual, elapsed=elapsed)
@@ -311,7 +320,9 @@ async def _run_case(session, context, case):
         expected = None
 
     # 2) 跑图
-    sql, actual, error, elapsed = await _stream_graph(context, cid, case['question'])
+    sql, actual, error, elapsed = await _stream_graph(
+        context, cid, case['question'], _case_as_of(case)
+    )
 
     if error and actual is None:
         return dict(passed=False, detail=f'执行错误: {error}', sql=sql,
