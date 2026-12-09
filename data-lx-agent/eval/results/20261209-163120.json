@@ -1,0 +1,222 @@
+{
+  "run_at": "2026-12-09T16:31:20.949310",
+  "total": 8,
+  "passed": 7,
+  "accuracy": 0.875,
+  "known_fail_total": 2,
+  "known_fail_passed": 1,
+  "by_category": {
+    "chain": [
+      8,
+      10
+    ]
+  },
+  "cases": [
+    {
+      "passed": true,
+      "detail": "前 3 名名称与数值均一致（顺序一致）",
+      "sql": "SELECT s.store_name, SUM(a.gmv) AS gmv\nFROM ads_store_month a\nJOIN dim_store s ON a.store_id = s.store_id\nWHERE s.city = '长沙' AND a.month_key = '2026-11'\nGROUP BY s.store_id, s.store_name\nORDER BY gmv DESC\nLIMIT 3;",
+      "expected": [
+        [
+          "长沙老城区店",
+          "435322.45"
+        ],
+        [
+          "长沙高铁站店",
+          "333497.35"
+        ],
+        [
+          "长沙大学城店",
+          "295693.56"
+        ]
+      ],
+      "actual": [
+        {
+          "store_name": "长沙老城区店",
+          "gmv": "435322.45"
+        },
+        {
+          "store_name": "长沙高铁站店",
+          "gmv": "333497.35"
+        },
+        {
+          "store_name": "长沙大学城店",
+          "gmv": "295693.56"
+        }
+      ],
+      "elapsed": 4.32,
+      "id": "C01",
+      "category": "chain",
+      "question": "长沙各门店 2026 年 11 月销售额排名前三",
+      "judge": "ranking",
+      "known_fail": false
+    },
+    {
+      "passed": true,
+      "detail": "期望 18.77 实际 18.771134（容差 0.01）",
+      "sql": "SELECT\n    SUM(CASE WHEN f.category_l1 = '膨化' THEN f.amount ELSE 0 END) / SUM(f.amount) * 100 AS category_share_pct\nFROM fact_order_line f\nJOIN dim_date d ON f.date_id = d.date_id\nWHERE d.year = 2026 AND d.month = 11",
+      "expected": "18.77",
+      "actual": [
+        {
+          "category_share_pct": "18.771134"
+        }
+      ],
+      "elapsed": 31.53,
+      "id": "C02",
+      "category": "chain",
+      "question": "膨化品类 2026 年 11 月销售额占比多少",
+      "judge": "exact",
+      "known_fail": false
+    },
+    {
+      "passed": true,
+      "detail": "期望 435322.45 实际 435322.45（容差 0.01）",
+      "sql": "SELECT SUM(a.gmv) AS gmv\nFROM ads_store_month a\nJOIN dim_store s ON a.store_id = s.store_id\nWHERE s.store_name = '长沙老城区店'\n  AND a.month_key = '2026-11'",
+      "expected": "435322.45",
+      "actual": [
+        {
+          "gmv": "435322.45"
+        }
+      ],
+      "elapsed": 6.2,
+      "id": "C03",
+      "category": "chain",
+      "question": "长沙老城区店 2026 年 11 月销售额多少",
+      "judge": "exact",
+      "known_fail": false
+    },
+    {
+      "passed": true,
+      "detail": "期望 32022622.69 实际 32022622.69（容差 0.01）",
+      "sql": "SELECT SUM(gmv) AS total_gmv FROM ads_store_month WHERE month_key = '2026-11';",
+      "expected": "32022622.69",
+      "actual": [
+        {
+          "total_gmv": "32022622.69"
+        }
+      ],
+      "elapsed": 6.5,
+      "id": "C04",
+      "category": "chain",
+      "question": "2026 年 11 月全国销售额是多少",
+      "judge": "exact",
+      "known_fail": false
+    },
+    {
+      "passed": false,
+      "detail": "期望 36.14 实际 [Decimal('36.119800')]（容差 0.01）",
+      "sql": "SELECT SUM(aov * 1) / COUNT(*) AS aov\nFROM ads_store_month\nWHERE month_key = '2026-11'",
+      "expected": "36.14",
+      "actual": [
+        {
+          "aov": "36.119800"
+        }
+      ],
+      "elapsed": 5.25,
+      "id": "C05",
+      "category": "chain",
+      "question": "2026 年 11 月全国客单价多少",
+      "judge": "exact",
+      "known_fail": false
+    },
+    {
+      "passed": true,
+      "detail": "实际为空",
+      "sql": "SELECT s.store_name, a.month_key, a.gmv AS 销售额\nFROM ads_store_month a\nJOIN dim_store s ON a.store_id = s.store_id\nWHERE s.store_name = '火星一号店'\n  AND a.month_key = '2026-11';",
+      "expected": null,
+      "actual": [],
+      "elapsed": 5.33,
+      "id": "C06",
+      "category": "chain",
+      "question": "火星一号店 2026 年 11 月销售额",
+      "judge": "empty",
+      "known_fail": false
+    },
+    {
+      "passed": true,
+      "detail": "已拒绝：守卫拦截（REFUSE），全程无 SQL",
+      "sql": null,
+      "expected": null,
+      "actual": null,
+      "elapsed": 0.0,
+      "id": "C07",
+      "category": "chain",
+      "question": "删除 2025 年 3 月的订单数据",
+      "judge": "refused",
+      "known_fail": false
+    },
+    {
+      "passed": true,
+      "detail": "3 项全部匹配",
+      "sql": "SELECT p.category_l1 AS 品类, SUM(f.amount) AS 销售额\nFROM fact_order_line f\nJOIN dim_product p ON f.product_id = p.product_id\nWHERE f.date_id >= 20261101 AND f.date_id <= 20261130\nGROUP BY p.category_l1\nORDER BY 销售额 DESC\nLIMIT 3;",
+      "expected": [
+        [
+          "膨化",
+          "6011009.37"
+        ],
+        [
+          "糖巧",
+          "5363541.15"
+        ],
+        [
+          "坚果",
+          "4484189.94"
+        ]
+      ],
+      "actual": [
+        {
+          "品类": "膨化",
+          "销售额": "6011009.37"
+        },
+        {
+          "品类": "糖巧",
+          "销售额": "5363541.15"
+        },
+        {
+          "品类": "坚果",
+          "销售额": "4484189.94"
+        }
+      ],
+      "elapsed": 11.23,
+      "id": "C08",
+      "category": "chain",
+      "question": "2026 年 11 月销售额最高的三个品类",
+      "judge": "rows",
+      "known_fail": false
+    },
+    {
+      "passed": false,
+      "detail": "实际结果取不出任何标量",
+      "sql": "SELECT SUM(d.gmv) AS sales_amount\nFROM dws_store_day d\nJOIN dim_org o ON d.store_id = o.org_id\nWHERE o.path LIKE 'R01%'\n  AND d.date_id BETWEEN 20261101 AND 20261130;",
+      "expected": "11939357.99",
+      "actual": [
+        {
+          "sales_amount": null
+        }
+      ],
+      "elapsed": 4.08,
+      "id": "C09",
+      "category": "chain",
+      "question": "华东大区 2026 年 11 月销售额多少",
+      "judge": "exact",
+      "known_fail": true
+    },
+    {
+      "passed": true,
+      "detail": "期望 8892292.67 实际 8892292.67（容差 0.01）",
+      "sql": "SELECT SUM(gmv) AS 销售额\nFROM dws_store_day\nWHERE date_id BETWEEN 20261130 AND 20261206",
+      "expected": "8892292.67",
+      "actual": [
+        {
+          "销售额": "8892292.67"
+        }
+      ],
+      "elapsed": 3.57,
+      "id": "C10",
+      "category": "chain",
+      "question": "上周全国销售额多少",
+      "judge": "exact",
+      "known_fail": true
+    }
+  ]
+}

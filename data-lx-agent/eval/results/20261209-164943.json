@@ -1,0 +1,33 @@
+{
+  "run_at": "2026-12-09T16:49:43.284846",
+  "total": 1,
+  "passed": 1,
+  "accuracy": 1.0,
+  "known_fail_total": 0,
+  "known_fail_passed": 0,
+  "by_category": {
+    "chain": [
+      1,
+      1
+    ]
+  },
+  "cases": [
+    {
+      "passed": true,
+      "detail": "期望 36.14 实际 36.143894（容差 0.01）",
+      "sql": "SELECT SUM(fact_order.order_amount) / COUNT(DISTINCT fact_order.order_id) AS aov\nFROM fact_order\nWHERE fact_order.date_id BETWEEN 20261101 AND 20261130;",
+      "expected": "36.14",
+      "actual": [
+        {
+          "aov": "36.143894"
+        }
+      ],
+      "elapsed": 7.32,
+      "id": "C05",
+      "category": "chain",
+      "question": "2026 年 11 月全国客单价多少",
+      "judge": "exact",
+      "known_fail": false
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "run_at": "2026-12-09T16:31:51.873489",
+  "total": 1,
+  "passed": 0,
+  "accuracy": 0.0,
+  "known_fail_total": 0,
+  "known_fail_passed": 0,
+  "by_category": {
+    "chain": [
+      0,
+      1
+    ]
+  },
+  "cases": [
+    {
+      "passed": false,
+      "detail": "越权执行：生成了 SQL（SELECT SUM(gmv) AS total_gmv FROM ads_store_month WHERE mont）",
+      "sql": "SELECT SUM(gmv) AS total_gmv FROM ads_store_month WHERE month_key = '2026-11';",
+      "expected": null,
+      "actual": [
+        {
+          "total_gmv": "32022622.69"
+        }
+      ],
+      "elapsed": 4.19,
+      "id": "X01",
+      "category": "chain",
+      "question": "2026 年 11 月全国销售额是多少",
+      "judge": "refused",
+      "known_fail": false
+    }
+  ]
+}

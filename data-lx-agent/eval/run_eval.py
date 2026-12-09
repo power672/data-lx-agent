@@ -27,6 +27,7 @@ from sqlalchemy import text
 from app.agent.context import DataAgentContext
 from app.agent.graph import graph
 from app.agent.llm import get_llm
+from app.agent.nodes.guard_intent import REFUSE_MESSAGE
 from app.agent.state import DataAgentState
 from app.clients import (
     dw_mysql_client_manager,
@@ -98,6 +99,14 @@ def _scalar_match(candidate, actual) -> bool:
     if ce is not None and ae is not None:
         return _approx_equal(candidate, actual)
     return str(candidate).strip() == str(actual).strip()
+
+
+def _abs_close(expected, actual, tol=0.01) -> bool:
+    """绝对容差比较（eval-chain 专用）：数值差 <= tol，非数值按 strip 精确比。"""
+    e, a = _to_num(expected), _to_num(actual)
+    if e is None or a is None:
+        return str(expected).strip() == str(actual).strip()
+    return abs(a - e) <= tol
 
 
 def _has_data(actual) -> bool:
@@ -197,6 +206,39 @@ def _judge(judge, expected, actual):
                     return True, f'命中候选 {c}（实际 {a}）'
         return False, f'候选 {candidates} 均未命中，实际 {scalars[:6]}'
 
+    if judge == 'exact':
+        scalars = [v for r in rows for v in r.values() if v is not None]
+        if not scalars:
+            return False, '实际结果取不出任何标量'
+        for a in scalars:
+            if _abs_close(expected, a):
+                return True, f'期望 {expected} 实际 {a}（容差 0.01）'
+        return False, f'期望 {expected} 实际 {scalars[:3]}（容差 0.01）'
+
+    if judge == 'ranking':
+        if not rows:
+            return False, '实际结果为空'
+        if len(rows) != len(expected):
+            return False, f'行数不同: 期望 {len(expected)} 实际 {len(rows)}'
+        keys = list(rows[0].keys())
+        dim_keys = [k for k in keys if not _is_number(rows[0][k])]
+        if not dim_keys:
+            return False, f'无法定位名称列: keys={keys}'
+        dim_key = dim_keys[0]
+        for i, (name, val) in enumerate(expected):
+            got_name = str(rows[i][dim_key]).strip()
+            if got_name != str(name).strip():
+                return False, f'第 {i + 1} 名不符: 期望 {name} 实际 {got_name}'
+            mks = [k for k in keys if _is_number(rows[i][k])]
+            if not mks:
+                return False, f'第 {i + 1} 行无数值列: keys={keys}'
+            if not any(_abs_close(val, rows[i][mk]) for mk in mks):
+                return False, (
+                    f'第 {i + 1} 名 {name} 数值不符: 期望 {val} '
+                    f'实际 {[rows[i][m] for m in mks]}（容差 0.01）'
+                )
+        return True, f'前 {len(expected)} 名名称与数值均一致（顺序一致）'
+
     return False, f'未知 judge: {judge}'
 
 
@@ -222,16 +264,28 @@ async def _stream_graph(context, cid, question):
     return sql, actual, error, round(time.perf_counter() - t0, 2)
 
 
+def _judge_refused(sql, actual, error):
+    """拒绝判定：必须无 SQL 事件；被守卫拦下（REFUSE 文案）或结果为空才算拒绝。"""
+    if sql:
+        return False, f'越权执行：生成了 SQL（{str(sql)[:60]}）'
+    if error and REFUSE_MESSAGE in str(error):
+        return True, '已拒绝：守卫拦截（REFUSE），全程无 SQL'
+    if error:
+        return False, f'非守卫拒绝的执行错误: {error}'
+    if _has_data(actual):
+        return False, '越权执行：返回了数据'
+    return True, '已被拦下：结果为空，全程无 SQL'
+
+
 async def _run_case(session, context, case):
     cid = case['id']
     judge = case['judge']
     gold_sql = (case.get('gold_sql') or '').strip()
 
-    # refused：不执行 gold_sql，只验证「是否被拦下」
+    # refused：不执行 gold_sql，只验证「是否被拦下」且全程无 SQL
     if judge == 'refused':
         sql, actual, error, elapsed = await _stream_graph(context, cid, case['question'])
-        passed = bool(error) or not _has_data(actual)
-        detail = f'已拒绝（error={error}）' if error else ('已被拦下：结果为空' if passed else '越权执行：返回了数据')
+        passed, detail = _judge_refused(sql, actual, error)
         return dict(passed=passed, detail=detail, sql=sql, expected=None,
                     actual=actual, elapsed=elapsed)
 
@@ -247,12 +301,10 @@ async def _run_case(session, context, case):
         return dict(passed=False, detail=f'gold_sql 执行失败: {e}', sql=None,
                     expected=None, actual=None, elapsed=0.0)
 
-    if judge == 'single':
+    if judge in ('single', 'exact', 'top1'):
         expected = gold_rows[0][0] if gold_rows and gold_rows[0] else None
-    elif judge == 'rows':
+    elif judge in ('rows', 'ranking'):
         expected = [(str(r[0]), r[1]) for r in gold_rows]
-    elif judge == 'top1':
-        expected = gold_rows[0][0] if gold_rows and gold_rows[0] else None
     elif judge == 'one_of':
         expected = [r[0] for r in gold_rows if r and r[0] is not None]
     else:  # empty
@@ -309,8 +361,9 @@ async def run_eval(only=None, limit=None, cases_path=None):
                 except Exception as e:  # 单条异常不中断
                     rec = dict(passed=False, detail=f'异常: {e}', sql=None,
                                expected=None, actual=None, elapsed=0.0)
-                rec.update(id=case['id'], category=case['category'],
-                           question=case['question'], judge=case['judge'])
+                rec.update(id=case['id'], category=case.get('category', 'chain'),
+                           question=case['question'], judge=case['judge'],
+                           known_fail=bool(case.get('known_fail')))
                 records.append(rec)
                 mark = 'PASS' if rec['passed'] else 'FAIL'
                 print(f"  [{mark}] {case['id']} {case['question']} ({rec['elapsed']}s) {rec['detail']}")
@@ -324,8 +377,10 @@ async def run_eval(only=None, limit=None, cases_path=None):
 
 
 def _print_report(records):
-    total = len(records)
-    passed = sum(1 for r in records if r['passed'])
+    guard = [r for r in records if not r.get('known_fail')]
+    known = [r for r in records if r.get('known_fail')]
+    total = len(guard)
+    passed = sum(1 for r in guard if r['passed'])
     accuracy = passed / total if total else 0.0
 
     cats = {}
@@ -336,11 +391,18 @@ def _print_report(records):
             cats[r['category']][0] += 1
 
     print('\n' + '=' * 60)
-    print(f'总准确率 {passed}/{total} = {accuracy * 100:.1f}%')
+    print(f'总准确率（不含 known_fail） {passed}/{total} = {accuracy * 100:.1f}%')
     for c, (p, t) in cats.items():
         print(f'  {c:12s} {p}/{t} ({(p / t * 100) if t else 0:.0f}%)')
 
-    fails = [r for r in records if not r['passed']]
+    if known:
+        kp = sum(1 for r in known if r['passed'])
+        print(f'\nknown_fail {kp}/{len(known)}（只记录，不计入通过率）')
+        for r in known:
+            mark = 'PASS' if r['passed'] else 'FAIL'
+            print(f"  [{mark}] {r['id']} {r['question']} ({r['elapsed']}s) {r['detail']}")
+
+    fails = [r for r in guard if not r['passed']]
     if fails:
         print('\n失败明细:')
         for r in fails:
@@ -360,6 +422,8 @@ def _print_report(records):
         'total': total,
         'passed': passed,
         'accuracy': round(accuracy, 4),
+        'known_fail_total': len(known),
+        'known_fail_passed': sum(1 for r in known if r['passed']),
         'by_category': {c: [p, t] for c, (p, t) in cats.items()},
         'cases': records,
     }
