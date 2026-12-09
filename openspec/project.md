@@ -3,11 +3,20 @@
 > 本文件是 OpenSpec **Explore（探索）阶段**的产物，用于锁定项目边界、技术选型约束与底层铁律。
 > 后续所有 spec / proposal / tasks 均不得违反本文约束。
 
+> **版本：v2（2026-12）** 适用"万店连锁多角色问数"迭代。v1 条款对历史 change 仍有效，
+> 冲突时以本版为准。变更依据：`openspec/changes/baseline-v2/`。
+
 ---
 
 ## 1. 项目边界（Scope）
 
 **数仓灵犀** 是一个 NL2SQL + RAG 的智能数据问答系统：用户用自然语言提问，系统检索数仓元数据，引导大模型生成 SQL，执行后流式返回结果。
+
+### 1.0 业务规模（v2）
+
+自营 + 加盟混合的休闲零食连锁：总部—大区—省区—城市—门店五层组织，
+门店规模按 `--stores` 参数化（演示档 100~2,000 家，生产参照 2.2 万家）。
+数据为按公开经营口径校准的**缩比模拟数据**，不代表任何企业内部真实数据。
 
 ### 1.1 在范围内（In Scope）
 
@@ -29,13 +38,36 @@
 
 ---
 
-## 2. 底层约束（铁律，不可违反）
+## 2. 底层约束（八条铁律，不可违反）
+
+| # | 编号 | 铁律 | 出处 |
+|---|---|---|---|
+| 1 | **A1** | 生成的 SQL 只允许 SELECT，DML/DDL 一律拦截 | §2.1 |
+| 2 | **A2** | 必须经 `validate_sql` 校验后才可执行 | §2.1 |
+| 3 | **A3** | `dw` 用只读账号/只读会话（离线造数例外） | §2.1 |
+| 4 | **P1** | 查询必须注入组织辖域，注入失败即拒绝 | §2.2 |
+| 5 | **P2** | 指标只能取自 `metric_info` 且 `enabled = true` | §2.2 |
+| 6 | **E2** | SSE 字段分级：L0 不可删改，L1 需登记 | §2.6 |
+| 7 | **E4** | 多轮记忆以 `thread_id` 区分，历史 ≤ 5 轮 | §2.6 |
+| 8 | **K1** | 知识库构建幂等（清空重建） | §2.2 |
+
+> 约束 D（工作流可预测）与 E1/E3（接口框架）属工程约束，单列于 §2.5、§2.6，不重复计入上表。
+> 编号沿用 v1 的 A/E/K 体系并新增 P 段（P1/P2），未做重编号，以便历史 change 可追溯。
 
 ### 约束 A · 数据安全（最高优先级）
 
 - **A1（显式固化）**：系统生成的 SQL **只允许 `SELECT`**。`validate_sql` 节点必须强制拦截一切 `INSERT / UPDATE / DELETE / DROP / TRUNCATE / ALTER / CREATE / GRANT / REPLACE` 等 DML/DDL 语句；命中即视为非法，进入 `correct_sql` 纠正或直接失败，**绝不允许执行**。
 - **A2**：生成 SQL 必须经过 `validate_sql` 校验，通过后才进 `execute_sql`；不可跳过校验直接执行。
 - **A3**：`dw` 库连接应使用**只读账号/只读会话**作为纵深防御（应用层白名单 + 数据库层只读权限双层保障）。
+  > 例外：**离线建表与造数**脚本可使用 `db_dw_admin`（root），该账号不得出现在服务运行路径中。
+
+### 约束 P · 辖域、口径与幂等（v2 新增）
+
+- **P1（辖域强制）**：任何数据查询必须注入组织辖域谓词（`org_path` 前缀）；
+  注入失败或解析不出表/字段时**拒绝执行**，不得降级放行。
+- **P2（口径唯一）**：指标只能取自 `meta_info.metric_info` 且 `enabled = true`；
+  口径变更必须走 OpenSpec 变更，禁止在提示词或代码中硬编码口径。
+- **K1（知识库幂等）**：知识库构建为清空重建，重复执行不产生重复数据。
 
 ### 约束 B · 技术栈（不可替换）
 
@@ -62,31 +94,22 @@
 - **C3**：字段语义角色必须支持 `primary_key` / `foreign_key` / `measure`（度量）/ `dimension`（维度），这是 NL2SQL 语义导航的核心。
 - **C4**：三路召回缺一不可 —— Qdrant（字段 + 指标向量）、ES（维度取值全文）、MySQL（元数据持久化）。
 
-### 约束 D · Agent 工作流（13 节点固定）
+### 约束 D · 工作流可预测
 
-工作流顺序与分支逻辑固定，不可随意增删节点：
+> 工作流由 `graph-manifest.yaml` 声明；`graph.py` 的 `add_node` 集合必须与 manifest 的 `nodes` **完全一致**（数量与名称）。
+> 节点可增删，但增删必须走变更并同步 manifest。
+> **过渡期**（manifest 建立前）：以 `add_node` 为准，且**不得改动节点集合**。
 
-```
-guard_intent（写意图门禁，命中即终止）
-  → extract_keywords
-  → recall_column / recall_metric / recall_value（三路并行召回）
-  → merge_retrieved_info
-  → filter_metric + filter_table
-  → add_extra_context
-  → generate_sql
-  → validate_sql
-      ├─ 通过 → execute_sql → END
-      └─ 失败 → correct_sql → execute_sql → END
-```
-
-> 节点数以 app/agent/graph.py 的 add_node 为准（13 个）；validate_sql 失败走 correct_sql 回环。
-> 其中 guard_intent 位于图入口，命中写意图（改/删/授权/DDL）直接 END，不进入召回与生成。
+> 当前（v2 过渡期）：`add_node` 共 13 个，入口为 `guard_intent`（写意图门禁，命中即终止，不进入召回与生成）。
+> `validate_sql` 失败走 `correct_sql` 回环，重试上限 3 次。
 
 ### 约束 E · 接口与交互
 
-- **E1**：查询接口用 **SSE（Server-Sent Events）** 流式返回，实时推送执行阶段与结果。
-- **E2**：响应字段名固定 —— 前端依赖 `data.stage`（阶段）、`data.sql`（底层 SQL）、`data.result`（结果数组）、`data.error`（错误）解析，后端不可更改字段名。详见 `openspec/specs/sse-protocol.md`。
-- **E3**：接口框架为 FastAPI，使用其流式响应、中间件、生命周期事件、依赖注入能力。
+**E1**：查询接口用 **SSE（Server-Sent Events）** 流式返回，实时推送执行阶段与结果。
+- **E2**：响应字段分两级。`[L0]` `stage` / `sql` / `result` / `error` 四字段**不可删、不可改名、类型不可变**；
+  `[L1]` 扩展字段必须先在 `openspec/specs/sse-protocol.md` 的登记表写入后方可推送。
+  前端**必须忽略未知字段**。
+**E3**：接口框架为 FastAPI，使用其流式响应、中间件、生命周期事件、依赖注入能力。
 - **E4**：多轮对话记忆 —— 以 `thread_id` 区分会话，`chat_history` 从 MySQL `chat` 库读取（最近 5 轮）；LangGraph MemorySaver 仅作运行时状态，不再作为历史来源。详见 `openspec/specs/query-api.md` 与 `openspec/specs/conversation-storage.md`。
 
 ---

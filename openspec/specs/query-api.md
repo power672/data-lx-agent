@@ -9,12 +9,18 @@
 - **响应**：`StreamingResponse`，`media_type="text/event-stream"`（遵循 `sse-protocol.md` 契约）
 - **健康检查**：`GET /health` → `{"status": "ok"}`
 
+## [L0] 鉴权契约（status: 待实现（M1））
+
+- 请求头 `Authorization: Bearer <jwt>`；载荷含 `sub / role / org_path / cols`。
+- M1 之前：缺失不拦截，仅记录 `auth: absent`；M1 起缺失 → `401`。
+
 ## 请求体契约（QuerySchema）
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `query` | `string` | 是 | 用户自然语言问题 |
 | `thread_id` | `string` | 是 | 会话标识，前端 `crypto.randomUUID()` 生成，同一会话多轮共享 |
+| `scope` | `string` | 否 | 调用方期望的辖域；服务端**必须校验其为身份辖域的子集**，越界即拒 |
 
 请求示例：
 ```json
@@ -30,9 +36,10 @@
 - 同一 thread_id 的多次请求共享历史（chat_history 注入，最多保留 5 轮）。
 - 不同 thread_id 互不干扰。
 
-## 跨域契约
+## [L2] 跨域（仅本地调试）
 
-- 后端配置 `CORSMiddleware`，`allow_origins=["*"]`、`allow_methods=["*"]`、`allow_headers=["*"]`，供本地浏览器 file:// 打开前端页面联调。
+`allow_origins=["*"]` **仅限本地开发**。生产必须配置白名单；
+该配置不属于对外契约，不得作为部署依据。
 
 ## 生命周期契约
 
@@ -48,5 +55,5 @@
 - [ ] `POST /api/query` 返回 text/event-stream
 - [ ] QuerySchema 校验 query + thread_id 非空
 - [ ] thread_id 相同请求共享历史，不同互不干扰
-- [ ] CORS 允许跨域，file:// 页面可访问
+- [ ] 本地调试允许跨域；生产必须白名单（见跨域节 [L2]）
 - [ ] lifespan 统一 init/close，request_id 注入日志

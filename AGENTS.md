@@ -4,24 +4,28 @@
 NL2SQL + RAG：面向连锁零售的区域经营问数，中文提问 → 三路召回元数据 → LLM 生成 SQL → 校验/纠错 → 执行 → SSE 流式返回 → React 可视化。
 
 ## 开始前必读（按顺序）
-1. `openspec/project.md` — 边界与 5 类铁律
+1. `openspec/project.md` — 边界与铁律
 2. `openspec/config.yaml` — 硬约束摘要（LLM 的 context）
 3. `openspec/specs/` — 基线契约（sse-protocol / query-api / sql-security / conversation-storage）
 4. 当前变更 `openspec/changes/<name>/`：proposal → design → specs → tasks
 
-## 五条铁律
+## 八条铁律
 1. **A1** 生成的 SQL 只允许 SELECT；DML/DDL 必须被拦截，绝不执行
-2. **A3** dw 库用只读账号 `dw_reader` + 应用层白名单，双层防御
-3. **E2** SSE 四字段 `stage / sql / result / error` 不可改名、不可增删
-4. **E4** 多轮记忆以 `thread_id` 区分，chat_history ≤ 5 轮
-5. **K1** 知识库构建幂等（清空重建，重复执行不产生重复数据）
+2. **A2** 必须经 `validate_sql` 校验后才执行，不可跳过
+3. **A3** dw 库用只读账号 `dw_reader` + 应用层白名单，双层防御（离线建表/造数可用 `db_dw_admin`，该账号不得出现在服务运行路径）
+4. **P1** 任何查询必须注入组织辖域（`org_path` 前缀），注入失败即拒绝
+5. **P2** 指标只能取自 `metric_info` 且 `enabled = true`，禁止在提示词或代码里硬编码口径
+6. **E2** SSE 字段分级：`[L0]` `stage / sql / result / error` 不可删、不可改名、类型不可变；`[L1]` 扩展字段须先在 `sse-protocol.md` 登记表登记；前端必须忽略未知字段
+7. **E4** 多轮记忆以 `thread_id` 区分，chat_history ≤ 5 轮
+8. **K1** 知识库构建幂等（清空重建，重复执行不产生重复数据）
 
 ## 工作流
 propose（写变更）→ 人工 review → apply（逐任务实现 + 验收）→ verify → archive
 禁止跳过 review 直接改代码；禁止跳过验收直接勾选。
+节点集合以 `add_node` / `graph-manifest.yaml` 为准（约束 D）。
 
 ## 禁止清单
-- 改 SSE 字段名，或推送未在 `sse-protocol.md` 登记的字段
+- 改 L0 字段名，或推送未登记的 L1 字段
 - 跳过 `validate_sql` 直接 `execute_sql`
 - 用 root 连 dw 库
 - 在项目里写明文密钥；把真实 key 贴进对话/截图
@@ -49,7 +53,7 @@ data-lx-agent/frontend/  React + Echarts
 
 ## 当前状态
 - 已完成：第 5/6/7 章 + 三个升级 + harden-closeout + persist-conversations + init-version-control + add-readme + retail-rebrand + result-polish + eval-baseline + eval-hard-set + intent-guard（均已归档）
-- 智能体图固定 13 节点（含图入口的 guard_intent），节点数以 app/agent/graph.py 的 add_node 为准
+- 节点集合以 `app/agent/graph.py` 的 `add_node` 为准（当前 13 个，入口 guard_intent）；B1 后以 `graph-manifest.yaml` 为准
 - 业务设定：自营连锁超市区域经营（5 大区 / 16 门店 / 30 商品 / 500 会员 / 5000 订单 / 6 指标）
 - 评测：v1 回归集 26 条 100%（回归护栏）；v2 难例集 20 条 80.0%（48/60，三次一致）
 - 会话数据存 MySQL `chat` 库；前端 thread_id 存 localStorage

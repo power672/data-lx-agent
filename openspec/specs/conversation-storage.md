@@ -7,9 +7,14 @@
 - 两张表：`conversation`、`chat_turn`
 
 ## 表契约
-- `conversation`：`thread_id` 主键、`title`、`created_at`、`updated_at`
+- `conversation`：`thread_id` 主键、`title`、`owner_id`（v2 新增）、`created_at`、`updated_at`
 - `chat_turn`：`(thread_id, turn_no)` 唯一；`query` / `sql_text` / `result_json` / `error_text`
 - `result_json` 是 JSON 数组字符串，序列化时带 `default=str` 兜底 Decimal
+
+## [L0] 归属契约（status: 待实现 M1）
+
+- 读取/删除必须校验 `owner_id` 与当前用户一致，否则 `404`（不返回 403，避免探测）。
+- 历史数据 `owner_id` 为空时，仅允许同一 `thread_id` 的创建者访问；无法判定则视为不可访问。
 
 ## 读取契约
 - `chat_history` = 最近 5 轮（query + sql），唯一来源是 MySQL
@@ -30,4 +35,5 @@
 
 ## 已知限制
 - 真实数仓 DECIMAL 经 default=str 变字符串，`analyzeResult` 会判为维度列，图表降级为表格
+- `DECIMAL` 经 `default=str` 变字符串；前端 `isNumeric` 需将数字字符串视为度量，否则图表降级为表格。
 - 知识库重建（truncate meta）期间发起的查询可能短暂失败（meta 表为空）
