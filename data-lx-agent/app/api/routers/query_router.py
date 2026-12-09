@@ -20,6 +20,6 @@ async def query(
 ):
     """智能体查询接口：流式返回执行进度与查询结果。"""
     return StreamingResponse(
-        service.query(query.query, query.thread_id),
+        service.query(query.query, query.thread_id, query.as_of),
         media_type="text/event-stream",
     )

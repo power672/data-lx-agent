@@ -41,7 +41,7 @@ def _sse_data(obj) -> str:
     return f"data: {json.dumps(obj, ensure_ascii=False, default=str)}\n\n"
 
 
-def _build_state(query: str, chat_history: list[dict]) -> DataAgentState:
+def _build_state(query: str, chat_history: list[dict], as_of: str | None = None) -> DataAgentState:
     """构造完整初始状态（约束 P6：全字段初始化，非文档的只给 query）。"""
     return DataAgentState(
         query=query,
@@ -58,6 +58,10 @@ def _build_state(query: str, chat_history: list[dict]) -> DataAgentState:
         blocked_reason=None,
         retry_count=0,
         chat_history=chat_history,
+        org_scope=None,
+        time_range=None,
+        scope_hint="",
+        as_of=as_of,
     )
 
 
@@ -82,7 +86,7 @@ class QueryService:
         self.dw_mysql_repository = dw_mysql_repository
         self.chat_repository = chat_repository
 
-    async def query(self, query: str, thread_id: str):
+    async def query(self, query: str, thread_id: str, as_of: str | None = None):
         """异步生成器：流式执行智能体查询，逐条产出 SSE 消息。
 
         thread_id 用于多轮对话记忆：同一会话共享历史，
@@ -104,7 +108,7 @@ class QueryService:
             meta_mysql_repository=self.meta_mysql_repository,
             dw_mysql_repository=self.dw_mysql_repository,
         )
-        state = _build_state(query, chat_history)
+        state = _build_state(query, chat_history, as_of)
 
         stream = graph.astream(
             input=state, context=context, config=config, stream_mode="custom"

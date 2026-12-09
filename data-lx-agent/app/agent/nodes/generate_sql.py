@@ -32,6 +32,7 @@ async def generate_sql(state: DataAgentState, runtime: Runtime[DataAgentContext]
         template=load_prompt("generate_sql"),
         input_variables=[
             "query", "chat_history", "table_infos", "metric_infos", "date_info", "db_info",
+            "scope_hint",
         ],
     )
     # SQL 是纯文本，用字符串解析器（非 JSON）
@@ -43,6 +44,7 @@ async def generate_sql(state: DataAgentState, runtime: Runtime[DataAgentContext]
         "metric_infos": yaml.dump(metric_infos, allow_unicode=True, sort_keys=False),
         "date_info": yaml.dump(date_info, allow_unicode=True, sort_keys=False),
         "db_info": yaml.dump(db_info, allow_unicode=True, sort_keys=False),
+        "scope_hint": state.get("scope_hint", ""),
     })
 
     # 提取纯净 SQL（剥离 Markdown + 前置废话，防 LLM 输出干扰）

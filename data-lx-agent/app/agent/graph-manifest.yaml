@@ -1,0 +1,101 @@
+# 图节点清单（约束 D：manifest 一致性校验的唯一事实来源）
+# 每节点声明 name / reads / writes / invariants
+# 校验：uv run python -m app.scripts.check_graph_manifest
+nodes:
+  - name: guard_intent
+    reads: [query]
+    writes: [blocked_reason]
+    invariants:
+      - 入口节点
+      - 不调用 LLM
+
+  - name: resolve_org
+    reads: [query]
+    writes: [org_scope]
+    invariants:
+      - 不调用 LLM
+      - 单次耗时 < 50ms
+      - 未命中不写 state
+
+  - name: resolve_time
+    reads: [query, as_of]
+    writes: [time_range]
+    invariants:
+      - 不调用 LLM
+      - 单次耗时 < 50ms
+      - 未命中不写 state
+
+  - name: extract_keywords
+    reads: [query]
+    writes: [keywords]
+    invariants:
+      - 不调用 LLM
+
+  - name: recall_column
+    reads: [keywords]
+    writes: [retrieved_columns]
+    invariants:
+      - 调用 embedding + Qdrant
+
+  - name: recall_metric
+    reads: [keywords]
+    writes: [retrieved_metrics]
+    invariants:
+      - 调用 embedding + Qdrant
+
+  - name: recall_value
+    reads: [keywords]
+    writes: [retrieved_values]
+    invariants:
+      - 调用 ES
+
+  - name: merge_retrieved_info
+    reads: [retrieved_columns, retrieved_metrics, retrieved_values]
+    writes: [table_infos, metric_infos]
+    invariants:
+      - 不调用 LLM
+
+  - name: filter_table
+    reads: [table_infos]
+    writes: [table_infos]
+    invariants:
+      - 调用 LLM
+
+  - name: filter_metric
+    reads: [metric_infos]
+    writes: [metric_infos]
+    invariants:
+      - 调用 LLM
+
+  - name: add_extra_context
+    reads: [org_scope, time_range, query]
+    writes: [date_info, db_info]
+    invariants:
+      - 不调用 LLM
+
+  - name: generate_sql
+    reads: [query, table_infos, metric_infos, date_info, db_info, org_scope, time_range]
+    writes: [sql]
+    invariants:
+      - 调用 LLM
+
+  - name: validate_sql
+    reads: [sql]
+    writes: [error, blocked_reason]
+    invariants:
+      - 调用 dw EXPLAIN
+      - 不解析即拒绝
+
+  - name: correct_sql
+    reads: [sql, error]
+    writes: [sql, retry_count]
+    invariants:
+      - 调用 LLM
+      - 上限 3 次
+
+  - name: execute_sql
+    reads: [sql]
+    writes: [result]
+    invariants:
+      - 只读
+      - 白名单拦截

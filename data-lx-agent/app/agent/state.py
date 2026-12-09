@@ -4,7 +4,7 @@ State = 图运行过程中实时更新的「流动数据」。
 所有字段强类型，禁止裸 dict / Any。
 """
 
-from typing import TypedDict
+from typing import Optional, TypedDict
 
 from app.models.es.value_info_es import ValueInfoEs
 from app.models.qdrant.column_info_qdrant import ColumnInfoQdrant
@@ -45,6 +45,25 @@ class DBInfoState(TypedDict):
     version: str
 
 
+class OrgScopeState(TypedDict):
+    org_id: str
+    org_name: str
+    org_type: str
+    level: int
+    path_prefix: str
+    matched_by: str
+
+
+class TimeRangeState(TypedDict):
+    granularity: str
+    week_key: Optional[str]
+    month_key: Optional[str]
+    year_key: Optional[int]
+    start: int
+    end: int
+    compare_with: Optional[str]
+
+
 class DataAgentState(TypedDict):
     query: str                              # 用户查询
     keywords: list[str]                     # 提取关键字列表
@@ -55,6 +74,10 @@ class DataAgentState(TypedDict):
     metric_infos: list[MetricInfoState]         # 封装指标信息
     date_info: DateInfoState                    # 时间信息
     db_info: DBInfoState                        # 数据库环境信息
+    org_scope: Optional[OrgScopeState]          # 组织范围（resolve_org 解析结果，未识别为 None）
+    time_range: Optional[TimeRangeState]        # 时间范围（resolve_time 解析结果，未识别为 None）
+    scope_hint: str                             # 注入 generate_sql 的结构化文本，空串表示无
+    as_of: Optional[str]                        # 时间基准 yyyyMMdd，未传为 None
     sql: str                                    # 生成的 SQL
     error: str | None                           # 校验错误信息（None 表示无错）
     blocked_reason: str | None                  # 写入意图拦截原因（None 表示未拦截）

@@ -1,11 +1,11 @@
 """灵犀智能体图组装（graph.py）
 
-组装 13 节点 + 条件分支，编译为全局 graph 对象。
+组装 15 节点 + 条件分支，编译为全局 graph 对象。
 
 图结构：
     START → guard_intent
           → [blocked_reason 非空] → END（拒绝写入请求，约束 intent-guard）
-          → [未拦截] → extract_keywords
+          → [未拦截] → resolve_org → resolve_time → extract_keywords
           → {recall_column, recall_metric, recall_value}   # 三路并行召回
           → merge_retrieved_info
           → {filter_table, filter_metric}                  # 并行过滤
@@ -34,15 +34,17 @@ from app.agent.nodes.merge_retrieved_info import merge_retrieved_info
 from app.agent.nodes.recall_column import recall_column
 from app.agent.nodes.recall_metric import recall_metric
 from app.agent.nodes.recall_value import recall_value
+from app.agent.nodes.resolve_org import resolve_org
+from app.agent.nodes.resolve_time import resolve_time
 from app.agent.nodes.validate_sql import validate_sql
 from app.agent.state import DataAgentState
 
 
 def route_after_guard(state: DataAgentState) -> str:
-    """门禁后路由：命中写意图直接结束，否则进入正常召回流程。"""
+    """门禁后路由：命中写意图直接结束，否则进入语义槽解析。"""
     if state.get("blocked_reason"):
         return END
-    return "extract_keywords"
+    return "resolve_org"
 
 
 def decide_next_node(state: DataAgentState) -> str:
@@ -64,6 +66,8 @@ def build_graph():
 
     # 添加节点
     graph_builder.add_node("guard_intent", guard_intent)
+    graph_builder.add_node("resolve_org", resolve_org)
+    graph_builder.add_node("resolve_time", resolve_time)
     graph_builder.add_node("extract_keywords", extract_keywords)
     graph_builder.add_node("recall_column", recall_column)
     graph_builder.add_node("recall_metric", recall_metric)
@@ -77,13 +81,15 @@ def build_graph():
     graph_builder.add_node("correct_sql", correct_sql)
     graph_builder.add_node("execute_sql", execute_sql)
 
-    # 边：入口 → 意图门禁 →（未拦截）关键词抽取 → 三路并行召回
+    # 边：入口 → 意图门禁 →（未拦截）组织解析 → 时间解析 → 关键词抽取
     graph_builder.add_edge(START, "guard_intent")
     graph_builder.add_conditional_edges(
         "guard_intent",
         route_after_guard,
-        {"extract_keywords": "extract_keywords", END: END},
+        {"resolve_org": "resolve_org", END: END},
     )
+    graph_builder.add_edge("resolve_org", "resolve_time")
+    graph_builder.add_edge("resolve_time", "extract_keywords")
     graph_builder.add_edge("extract_keywords", "recall_column")
     graph_builder.add_edge("extract_keywords", "recall_metric")
     graph_builder.add_edge("extract_keywords", "recall_value")
