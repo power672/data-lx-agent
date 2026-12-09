@@ -36,8 +36,8 @@ tables:
       - { name: product_id,       role: primary_key, description: 商品唯一标识。, alias: [商品ID, 产品ID], sync: false }
       - { name: sku,              role: dimension,   description: SKU 编码。, alias: [SKU, 商品编码], sync: false }
       - { name: product_name,     role: dimension,   description: 商品名称。, alias: [商品, 商品名称, 产品名称], sync: true }
-      - { name: category_l1,      role: dimension,   description: 一级品类，如膨化、饮料、糖果。, alias: [一级品类, 品类, 大类, 商品类别], sync: true }
-      - { name: category_l2,      role: dimension,   description: 二级品类，一级品类下的细分。, alias: [二级品类, 子品类, 小类], sync: true }
+      - { name: category_l1,      role: dimension,   description: 一级品类：膨化/糖巧/坚果/辣条/饮料/烘焙/肉脯/果干/饼干。问"品类"默认指一级品类。, alias: [一级品类, 品类, 大类, 商品类别], sync: true }
+      - { name: category_l2,      role: dimension,   description: 二级品类，是一级品类下的细分（如薯片/虾条/巧克力）。除非明确问"细分品类"，否则不要用。, alias: [二级品类, 子品类, 小类], sync: true }
       - { name: brand,            role: dimension,   description: 品牌名称。, alias: [品牌, 品牌名称], sync: true }
       - { name: is_private_label, role: dimension,   description: 是否自有品牌，1 是 / 0 否。, alias: [自有品牌, 是否自有品牌], sync: true }
       - { name: unit_price,       role: measure,     description: 商品标准售价，单位元。, alias: [单价, 售价, 标准价], sync: false }
@@ -125,7 +125,6 @@ tables:
       - { name: gmv,       role: measure,     description: 当月成交金额，单位元。, alias: [销售额, GMV, 月销售额], sync: false }
       - { name: orders,    role: measure,     description: 当月订单数。, alias: [订单量, 订单数], sync: false }
       - { name: customers, role: measure,     description: 当月去重下单会员数。, alias: [来客数, 客流], sync: false }
-      - { name: aov,       role: measure,     description: 当月客单价，单位元。, alias: [客单价, 平均订单金额], sync: false }
 
 metrics:
   - name: GMV
@@ -149,7 +148,7 @@ metrics:
     enabled: true
 
   - name: AOV
-    description: 客单价（AOV），口径 SUM(fact_order.order_amount)/COUNT(DISTINCT fact_order.order_id)，单位元，粒度日/周/月/年，也可直接取 ads_store_month.aov。
+    description: 客单价（AOV），口径 SUM(fact_order.order_amount)/COUNT(DISTINCT fact_order.order_id)，单位元，粒度日/周/月/年。分子是销售额、分母是订单数；不得用会员数、件数或门店 AOV 的平均值作分母。
     alias: [ 客单价, 平均订单金额, 单笔均价, 平均消费 ]
     formula: "SUM(fact_order.order_amount)/COUNT(DISTINCT fact_order.order_id)"
     unit: 元
