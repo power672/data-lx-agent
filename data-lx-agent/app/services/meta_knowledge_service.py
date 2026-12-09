@@ -13,6 +13,7 @@
 - K3 正确性：字段类型裁剪、确定性 ID
 """
 
+from datetime import date
 from pathlib import Path
 from uuid import NAMESPACE_DNS, uuid5
 
@@ -38,6 +39,11 @@ from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantReposit
 
 # Embedding 向量化批次大小（约束 K2）
 EMBEDDING_BATCH_SIZE = 10
+
+
+def _parse_date(v: str | None) -> date | None:
+    """配置层的 ISO 日期字符串 → date；空值返回 None，格式错抛 ValueError。"""
+    return date.fromisoformat(v) if v else None
 
 
 class MetaKnowledgeService:
@@ -257,6 +263,15 @@ class MetaKnowledgeService:
                         description=metric.description,
                         relevant_columns=metric.relevant_columns,
                         alias=metric.alias,
+                        formula=metric.formula,
+                        unit=metric.unit,
+                        enabled=1 if metric.enabled else 0,
+                        version=metric.version,
+                        effective_from=_parse_date(metric.effective_from),
+                        visible_roles=(
+                            ",".join(metric.visible_roles) if metric.visible_roles else None
+                        ),
+                        disabled_reason=metric.disabled_reason,
                     )
                 )
                 for relevant_column in metric.relevant_columns:
@@ -288,6 +303,10 @@ class MetaKnowledgeService:
         payloads: list[MetricInfoQdrant] = []
 
         for metric_info in metric_infos:
+            # 停用指标不进向量库（enabled=0 不召回；MySQL 仍留档，治理需要）
+            if not metric_info.enabled:
+                logger.info("跳过停用指标（不向量化）：{}", metric_info.id)
+                continue
             text = self._build_embedding_text(
                 metric_info.name, metric_info.description, metric_info.alias
             )
