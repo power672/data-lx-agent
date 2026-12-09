@@ -25,7 +25,7 @@
 ```yaml
 - name: AOV
   alias: [客单价, 平均客单]
-  formula: "SUM(order_amount) / COUNT(DISTINCT order_id)"
+  formula: "SUM(fact_order.order_amount) / COUNT(DISTINCT fact_order.order_id)"
   unit: 元
   grain: [day, week, month, year]
   relevant_columns: [fact_order.order_amount, fact_order.order_id]
@@ -37,7 +37,7 @@
 
 | 字段 | 约束 |
 |---|---|
-| `formula` | 必须是可执行 SQL 片段，且能被 gold SQL 验证 |
+| `formula` | 口径说明，使用全限定列名（表.列），不要求可直接执行；详见 §8.6 |
 | `grain` | 至少包含 `day`；周/月/年由 `dim_date` 的键派生，不得另算 |
 | `visible_roles` | 与 `org-scope-auth.md` 的角色枚举一致 |
 | `enabled` | `false` 时**不进召回语料**，模型不得答该指标 |
@@ -109,3 +109,75 @@
 | 集团/加盟结算口径 | 不在本期范围（涉及财务口径，需业务方确认） |
 | 同比的"可比日" | 由 `time-semantics`（M2）定义，本基线只要求"不得用整月硬比" |
 | 排名口径 | 同指标内排名，不跨指标混合排名 |
+
+---
+
+## 8. 增量契约（B3 / M0-5 · 2026-12）
+
+### 8.1 metric_info 结构
+
+`meta.metric_info` 必须为 12 列：原 5 列（id / name / description / relevant_columns / alias）
++ formula / unit / enabled / version / effective_from / visible_roles / disabled_reason。
+既有 5 列的类型与可空性不得改动。
+
+#### Scenario: 旧数据可读
+- Given 表内已有仅含原 5 列的指标行
+- When 执行迁移脚本
+- Then 旧行 enabled=1、version=1，读取不报错
+
+### 8.2 停用指标的存储与召回
+
+enabled=false 的指标必须写入 MySQL（治理留档），但不得进入向量索引。
+
+#### Scenario: 重建时排除
+- Given 1 个指标 enabled=false
+- When 重建指标向量
+- Then Qdrant 点数比全启用时少 1，且该指标仍在 MySQL 中
+
+### 8.3 配置层日期类型
+
+配置 YAML 的 effective_from 为 ISO 字符串（YYYY-MM-DD）；实体层为 datetime.date。
+转换必须在构造实体时显式完成，格式错误抛 ValueError，不得依赖数据库隐式转换。
+
+#### Scenario: 坏值必须报错
+- Given effective_from='2026/12/01'
+- When 构造实体
+- Then 抛 ValueError，且不写入数据库
+
+### 8.4 链式模型元数据范围
+
+元数据必须覆盖 10 张表、24 个指标；其中 20 个 enabled=true，
+4 个 enabled=false 且带 disabled_reason（动销率 / 缺货率 / 库存周转天数 / 人效）。
+
+#### Scenario: 停用项可解释
+- Given 4 个指标依赖尚未造数的数据源
+- When 导入元数据
+- Then 它们 enabled=false 且 disabled_reason 写明缺什么数据
+
+### 8.5 重建幂等
+
+连续两次重建，meta 四表计数与 Qdrant 点数必须完全不变。
+
+#### Scenario: 二次重建
+- Given 已成功重建一次
+- When 再执行一次相同重建
+- Then table_info=10、metric_info=24、Qdrant 点数不变
+
+### 8.6 指标口径（formula）
+
+指标的 `formula` 必须是口径说明 + 全限定列名（`表.列`），不得使用短别名（如 `f.` / `l.` / `d.`）；
+JOIN 由生成阶段补齐，不写进 formula。
+
+#### Scenario: 短别名不被接受
+- Given 某指标的 formula 写成 `SUM(f.order_amount)`
+- When 校验元数据配置
+- Then 视为不合格，必须改写为 `SUM(fact_order.order_amount)`
+
+### 8.7 表级 role 词汇
+
+表的 `role` 只能是 `dim` / `fact` / `agg` 三者之一，不得新增其它值。
+
+#### Scenario: 汇总层用 agg
+- Given `dws_store_day`、`ads_store_month` 属预聚合层
+- When 写入元数据
+- Then 其 `role` 为 `agg`，与维度表 `dim`、明细事实表 `fact` 区分

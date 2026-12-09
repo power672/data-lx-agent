@@ -18,3 +18,22 @@
 - Given 已成功重建一次
 - When 再执行一次相同重建
 - Then table_info=10、metric_info=24、Qdrant 点数不变
+
+## MODIFIED Requirement: 指标口径（formula）
+
+指标的 `formula` 必须是口径说明 + 全限定列名（`表.列`），不得使用短别名（如 `f.` / `l.` / `d.`）；
+JOIN 由生成阶段补齐，不写进 formula。
+
+### Scenario: 短别名不被接受
+- Given 某指标的 formula 写成 `SUM(f.order_amount)`
+- When 校验元数据配置
+- Then 视为不合格，必须改写为 `SUM(fact_order.order_amount)`
+
+## ADDED Requirement: 表级 role 词汇
+
+表的 `role` 只能是 `dim` / `fact` / `agg` 三者之一，不得新增其它值。
+
+### Scenario: 汇总层用 agg
+- Given `dws_store_day`、`ads_store_month` 属预聚合层
+- When 写入元数据
+- Then 其 `role` 为 `agg`，与维度表 `dim`、明细事实表 `fact` 区分

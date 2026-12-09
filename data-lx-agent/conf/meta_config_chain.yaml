@@ -1,0 +1,373 @@
+# 元数据知识库同步配置（链式模型 · M0-5）
+# 依据：openspec/changes/chain-knowledge-base/design.md §1（10 表字段角色）、§2（别名与 sync）、§3（24 指标）
+# 字段以 dw 库实际结构为准（information_schema 已逐列核对）。
+# 说明：MetricConfig 无 grain 字段（OmegaConf 拒绝未知键），粒度写进 description，见 progress.md。
+
+tables:
+  - name: dim_org
+    role: dim
+    description: 组织树维度表，总部—大区—省区—城市—门店五层，用 path 前缀做辖域过滤。
+    columns:
+      - { name: org_id,    role: primary_key,  description: 组织唯一标识。, alias: [组织ID, 机构ID], sync: false }
+      - { name: org_name,  role: dimension,    description: 组织名称，如华东大区、湖南、长沙。, alias: [组织, 组织名称, 大区, 省区, 城市], sync: true }
+      - { name: org_type,  role: dimension,    description: 组织类型：总部/大区/省区/城市/门店。, alias: [组织类型, 层级类型], sync: true }
+      - { name: parent_id, role: foreign_key,  description: 父节点ID，仅表达树结构；下属门店不直接挂在其下，勿用 parent_id 过滤门店。, alias: [上级组织, 父节点ID], sync: false }
+      - { name: path,      role: dimension,    description: 组织路径，前缀匹配取某节点下全部下属门店，如 o.path LIKE '/HQ/R01/%' 表示华东大区全部门店。, alias: [组织路径, 辖区路径], sync: false }
+      - { name: level,     role: dimension,    description: 组织层级序号，1 总部到 5 门店。, alias: [层级, 组织层级], sync: false }
+
+  - name: dim_store
+    role: dim
+    description: 门店维度表，含直营/加盟、城市、面积与营业状态，支撑单店与同店分析。
+    columns:
+      - { name: store_id,    role: primary_key, description: 门店唯一标识。, alias: [门店ID, 店铺ID], sync: false }
+      - { name: store_name,  role: dimension,   description: 门店名称。, alias: [门店, 门店名称, 店铺], sync: true }
+      - { name: org_id,      role: foreign_key, description: 所属组织，关联 dim_org.org_id。, alias: [所属组织, 门店组织], sync: false }
+      - { name: city,        role: dimension,   description: 门店所在城市。, alias: [城市, 门店城市, 所在城市], sync: true }
+      - { name: store_type,  role: dimension,   description: 门店类型：直营/加盟。, alias: [门店类型, 加盟店, 直营店, 加盟, 直营], sync: true }
+      - { name: area_sqm,    role: measure,     description: 门店营业面积，单位平方米，用于坪效。, alias: [面积, 营业面积, 门店面积], sync: false }
+      - { name: open_date,   role: dimension,   description: 开业日期，yyyyMMdd 整数。, alias: [开业日期, 开店日期], sync: false }
+      - { name: close_date,  role: dimension,   description: 闭店日期，yyyyMMdd 整数，空表示在营。, alias: [闭店日期, 关店日期], sync: false }
+      - { name: status,      role: dimension,   description: 营业状态：open 在营 / closed 已闭店。, alias: [状态, 营业状态, 在营状态], sync: true }
+
+  - name: dim_product
+    role: dim
+    description: 商品维度表，两级品类、品牌与自有品牌标记，支撑品类结构与自有品牌占比。
+    columns:
+      - { name: product_id,       role: primary_key, description: 商品唯一标识。, alias: [商品ID, 产品ID], sync: false }
+      - { name: sku,              role: dimension,   description: SKU 编码。, alias: [SKU, 商品编码], sync: false }
+      - { name: product_name,     role: dimension,   description: 商品名称。, alias: [商品, 商品名称, 产品名称], sync: true }
+      - { name: category_l1,      role: dimension,   description: 一级品类，如膨化、饮料、糖果。, alias: [一级品类, 品类, 大类, 商品类别], sync: true }
+      - { name: category_l2,      role: dimension,   description: 二级品类，一级品类下的细分。, alias: [二级品类, 子品类, 小类], sync: true }
+      - { name: brand,            role: dimension,   description: 品牌名称。, alias: [品牌, 品牌名称], sync: true }
+      - { name: is_private_label, role: dimension,   description: 是否自有品牌，1 是 / 0 否。, alias: [自有品牌, 是否自有品牌], sync: true }
+      - { name: unit_price,       role: measure,     description: 商品标准售价，单位元。, alias: [单价, 售价, 标准价], sync: false }
+      - { name: cost_price,       role: measure,     description: 商品成本价，单位元。, alias: [成本价, 进价], sync: false }
+
+  - name: dim_member
+    role: dim
+    description: 会员维度表，含等级与注册日期，支撑来客数与会员渗透。
+    columns:
+      - { name: member_id,     role: primary_key, description: 会员唯一标识。, alias: [会员ID, 用户ID], sync: false }
+      - { name: member_name,   role: dimension,   description: 会员姓名。, alias: [会员姓名, 会员名称], sync: false }
+      - { name: member_level,  role: dimension,   description: 会员等级：钻石/黄金/白银/普通。, alias: [会员等级, 会员级别, 等级], sync: true }
+      - { name: register_date, role: dimension,   description: 注册日期，yyyyMMdd 整数。, alias: [注册日期, 入会日期], sync: false }
+
+  - name: dim_date
+    role: dim
+    description: 日期维度表，提供周/月/年键与节假日、促销标记，是周月年口径的物理载体。
+    columns:
+      - { name: date_id,      role: primary_key, description: 日期唯一标识，yyyyMMdd 整数。周统计请用 week_key，不要用 date_id 区间近似。, alias: [日期ID, 日期], sync: false }
+      - { name: year,         role: dimension,   description: 年份，如 2026。, alias: [年, 年份, 年度], sync: false }
+      - { name: quarter,      role: dimension,   description: 季度，Q1-Q4。, alias: [季度, 季], sync: true }
+      - { name: month,        role: dimension,   description: 月份，1-12。, alias: [月, 月份, 月度], sync: false }
+      - { name: day,          role: dimension,   description: 日，1-31。, alias: [日, 天], sync: false }
+      - { name: weekday,      role: dimension,   description: 星期几，如 Monday。, alias: [星期, 周几, 工作日], sync: true }
+      - { name: week_key,     role: dimension,   description: ISO 周键，如 2026-W49。自然周口径直接使用该字段（如 2026-W49），不要自行推算日期区间。, alias: [周, 周键, 周次], sync: false }
+      - { name: month_key,    role: dimension,   description: 月键，如 2026-12。, alias: [月键, 月份键], sync: false }
+      - { name: year_key,     role: dimension,   description: 年键，如 2026。, alias: [年键, 年份键], sync: false }
+      - { name: is_weekend,   role: dimension,   description: 是否周末，1 是 / 0 否。, alias: [周末, 是否周末], sync: true }
+      - { name: is_holiday,   role: dimension,   description: 是否法定节假日，1 是 / 0 否。, alias: [节假日, 是否节假日], sync: true }
+      - { name: is_promotion, role: dimension,   description: 是否促销日，1 是 / 0 否。, alias: [促销, 促销日, 是否促销], sync: true }
+
+  - name: dim_channel
+    role: dim
+    description: 渠道维度表，区分到店与线上，支撑渠道占比。
+    columns:
+      - { name: channel_id,   role: primary_key, description: 渠道唯一标识。, alias: [渠道ID], sync: false }
+      - { name: channel_name, role: dimension,   description: 渠道名称，如门店收银、外卖。, alias: [渠道, 渠道名称], sync: true }
+      - { name: channel_type, role: dimension,   description: 渠道类型：offline 到店 / online 线上。, alias: [渠道类型, 线上, 线下, 到店], sync: true }
+
+  - name: fact_order
+    role: fact
+    description: 订单事实表，一行一单，是销售额、订单量、客单价、来客数、连带率的明细入口。
+    columns:
+      - { name: order_id,        role: primary_key, description: 订单唯一标识。, alias: [订单ID, 订单号], sync: false }
+      - { name: store_id,        role: foreign_key, description: 下单门店，关联 dim_store.store_id。, alias: [门店ID, 下单门店], sync: false }
+      - { name: date_id,         role: foreign_key, description: 下单日期，关联 dim_date.date_id。, alias: [日期ID, 下单日期], sync: false }
+      - { name: channel_id,      role: foreign_key, description: 下单渠道，关联 dim_channel.channel_id。, alias: [渠道ID], sync: false }
+      - { name: member_id,       role: foreign_key, description: 下单会员，关联 dim_member.member_id，散客为空。, alias: [会员ID, 下单会员], sync: false }
+      - { name: order_amount,    role: measure,     description: 订单成交金额，单位元。, alias: [销售额, 成交金额, 营业额, GMV], sync: false }
+      - { name: order_qty,       role: measure,     description: 订单商品件数。, alias: [件数, 商品件数, 销量], sync: false }
+      - { name: discount_amount, role: measure,     description: 订单优惠金额，单位元。, alias: [优惠金额, 折扣金额], sync: false }
+
+  - name: fact_order_line
+    role: fact
+    description: 订单行事实表，一行一 SKU，是品类占比与 TopSKU 的明细入口。
+    columns:
+      - { name: order_id,    role: foreign_key, description: 所属订单，关联 fact_order.order_id。, alias: [订单ID, 订单号], sync: false }
+      - { name: line_no,     role: dimension,   description: 订单内行号。, alias: [行号, 行序号], sync: false }
+      - { name: product_id,  role: foreign_key, description: 商品，关联 dim_product.product_id。, alias: [商品ID, 产品ID], sync: false }
+      - { name: store_id,    role: foreign_key, description: 门店，关联 dim_store.store_id。, alias: [门店ID], sync: false }
+      - { name: date_id,     role: foreign_key, description: 日期，关联 dim_date.date_id。, alias: [日期ID], sync: false }
+      - { name: category_l1, role: dimension,   description: 一级品类冗余列，便于按品类直接聚合。, alias: [一级品类, 品类, 大类], sync: true }
+      - { name: qty,         role: measure,     description: 该行商品件数。, alias: [件数, 数量], sync: false }
+      - { name: amount,      role: measure,     description: 该行成交金额，单位元。, alias: [金额, 行金额, 销售额], sync: false }
+
+  - name: dws_store_day
+    role: agg
+    description: 门店日汇总表，问数主力表，按门店×日期预聚合 GMV、订单、客流、件数、SKU 数与成本。
+    columns:
+      - { name: store_id,  role: foreign_key, description: 门店，关联 dim_store.store_id。, alias: [门店ID], sync: false }
+      - { name: date_id,   role: foreign_key, description: 日期，关联 dim_date.date_id。, alias: [日期ID], sync: false }
+      - { name: gmv,       role: measure,     description: 当日成交金额，单位元。, alias: [销售额, GMV, 营业额], sync: false }
+      - { name: orders,    role: measure,     description: 当日订单数。, alias: [订单量, 订单数], sync: false }
+      - { name: customers, role: measure,     description: 当日去重下单会员数。, alias: [来客数, 客流, 下单人数], sync: false }
+      - { name: qty,       role: measure,     description: 当日商品件数。, alias: [件数, 销量], sync: false }
+      - { name: sku_cnt,   role: measure,     description: 当日有销量的 SKU 数。, alias: [SKU数, 动销SKU数], sync: false }
+      - { name: cost,      role: measure,     description: 当日销货成本，单位元。, alias: [成本, 销货成本], sync: false }
+
+  - name: ads_store_month
+    role: agg
+    description: 门店月汇总表，按月预聚合 GMV、订单、客流与客单价，用于达成率与月排名。
+    columns:
+      - { name: store_id,  role: foreign_key, description: 门店，关联 dim_store.store_id。, alias: [门店ID], sync: false }
+      - { name: month_key, role: foreign_key, description: 月键，关联 dim_date.month_key。, alias: [月键, 月份], sync: false }
+      - { name: gmv,       role: measure,     description: 当月成交金额，单位元。, alias: [销售额, GMV, 月销售额], sync: false }
+      - { name: orders,    role: measure,     description: 当月订单数。, alias: [订单量, 订单数], sync: false }
+      - { name: customers, role: measure,     description: 当月去重下单会员数。, alias: [来客数, 客流], sync: false }
+      - { name: aov,       role: measure,     description: 当月客单价，单位元。, alias: [客单价, 平均订单金额], sync: false }
+
+metrics:
+  - name: GMV
+    description: 销售额（GMV），口径 SUM(fact_order.order_amount)，单位元，粒度日/周/月/年，优先用 dws_store_day.gmv 聚合。
+    alias: [销售额, 营收, 流水, 成交总额, 总销售额, GMV]
+    formula: "SUM(fact_order.order_amount)"
+    unit: 元
+    relevant_columns: [ fact_order.order_amount ]
+    visible_roles: [ hq, region, area, supervisor, store, franchisee ]
+    version: 1
+    enabled: true
+
+  - name: total_orders
+    description: 订单量，口径 COUNT(DISTINCT fact_order.order_id)，单位单，粒度日/周/月/年，优先用 dws_store_day.orders 求和。
+    alias: [ 订单量, 订单数, 下单次数, 订单总量 ]
+    formula: "COUNT(DISTINCT fact_order.order_id)"
+    unit: 单
+    relevant_columns: [ fact_order.order_id ]
+    visible_roles: [ hq, region, area, supervisor, store, franchisee ]
+    version: 1
+    enabled: true
+
+  - name: AOV
+    description: 客单价（AOV），口径 SUM(fact_order.order_amount)/COUNT(DISTINCT fact_order.order_id)，单位元，粒度日/周/月/年，也可直接取 ads_store_month.aov。
+    alias: [ 客单价, 平均订单金额, 单笔均价, 平均消费 ]
+    formula: "SUM(fact_order.order_amount)/COUNT(DISTINCT fact_order.order_id)"
+    unit: 元
+    relevant_columns: [ fact_order.order_amount, fact_order.order_id ]
+    visible_roles: [ hq, region, area, supervisor, store, franchisee ]
+    version: 1
+    enabled: true
+
+  - name: customer_count
+    description: 来客数，口径 COUNT(DISTINCT fact_order.member_id)，单位人，粒度日/周/月/年，优先用 dws_store_day.customers 求和。
+    alias: [ 来客数, 客流, 到店人数, 下单人数, 顾客数 ]
+    formula: "COUNT(DISTINCT fact_order.member_id)"
+    unit: 人
+    relevant_columns: [ fact_order.member_id ]
+    visible_roles: [ hq, region, area, supervisor, store, franchisee ]
+    version: 1
+    enabled: true
+
+  - name: attach_rate
+    description: 连带率，口径 SUM(fact_order.order_qty)/COUNT(DISTINCT fact_order.order_id)，单位件/单，粒度日/周/月/年。
+    alias: [ 连带率, 件单比, 每单件数 ]
+    formula: "SUM(fact_order.order_qty)/COUNT(DISTINCT fact_order.order_id)"
+    unit: 件/单
+    relevant_columns: [ fact_order.order_qty, fact_order.order_id ]
+    visible_roles: [ hq, region, area, supervisor, store, franchisee ]
+    version: 1
+    enabled: true
+
+  - name: store_daily_avg_gmv
+    description: 单店日均 GMV，口径 SUM(dws_store_day.gmv)/COUNT(DISTINCT dws_store_day.store_id)/COUNT(DISTINCT dws_store_day.date_id)，单位元，粒度日/月。
+    alias: [ 单店日均, 店均日销, 日均销售额 ]
+    formula: "SUM(dws_store_day.gmv)/COUNT(DISTINCT dws_store_day.store_id)/COUNT(DISTINCT dws_store_day.date_id)"
+    unit: 元
+    relevant_columns: [ dws_store_day.gmv, dws_store_day.store_id, dws_store_day.date_id ]
+    visible_roles: [ hq, region, area, supervisor, store ]
+    version: 1
+    enabled: true
+
+  - name: sales_per_sqm
+    description: 坪效，口径 SUM(dws_store_day.gmv)/SUM(dim_store.area_sqm)/COUNT(DISTINCT dws_store_day.date_id)，单位元/㎡，粒度日/月。
+    alias: [ 坪效, 单位面积销售额, 面积效率 ]
+    formula: "SUM(dws_store_day.gmv)/SUM(dim_store.area_sqm)/COUNT(DISTINCT dws_store_day.date_id)"
+    unit: 元/㎡
+    relevant_columns: [ dws_store_day.gmv, dws_store_day.date_id, dim_store.area_sqm ]
+    visible_roles: [ hq, region, area ]
+    version: 1
+    enabled: true
+
+  - name: discount_rate
+    description: 折扣率，口径 SUM(fact_order.discount_amount)/SUM(fact_order.order_amount+fact_order.discount_amount)，单位 %，粒度日/月。
+    alias: [ 折扣率, 优惠率, 折扣占比 ]
+    formula: "SUM(fact_order.discount_amount)/SUM(fact_order.order_amount+fact_order.discount_amount)"
+    unit: "%"
+    relevant_columns: [ fact_order.discount_amount, fact_order.order_amount ]
+    visible_roles: [ hq, region, area ]
+    version: 1
+    enabled: true
+
+  - name: category_share
+    description: 品类占比，口径 SUM(fact_order_line.amount)/SUM(SUM(fact_order_line.amount)) OVER ()（按 category_l1 分组），单位 %，粒度周/月。
+    alias: [ 品类占比, 品类结构, 品类销售占比 ]
+    formula: "SUM(fact_order_line.amount)/SUM(SUM(fact_order_line.amount)) OVER ()（按 `category_l1` 分组）"
+    unit: "%"
+    relevant_columns: [ fact_order_line.amount, fact_order_line.category_l1 ]
+    visible_roles: [ hq, region, area, supervisor ]
+    version: 1
+    enabled: true
+
+  - name: private_label_share
+    description: 自有品牌占比，口径 SUM(CASE WHEN dim_product.is_private_label=1 THEN fact_order_line.amount ELSE 0 END)/SUM(fact_order_line.amount)，单位 %，粒度月。
+    alias: [ 自有品牌占比, 自有品牌份额, 自有品牌销售占比 ]
+    formula: "SUM(CASE WHEN dim_product.is_private_label=1 THEN fact_order_line.amount ELSE 0 END)/SUM(fact_order_line.amount)"
+    unit: "%"
+    relevant_columns: [ dim_product.is_private_label, fact_order_line.amount ]
+    visible_roles: [ hq ]
+    version: 1
+    enabled: true
+
+  - name: member_penetration
+    description: 会员渗透率，口径 COUNT(DISTINCT CASE WHEN fact_order.member_id IS NOT NULL THEN fact_order.order_id END)/COUNT(DISTINCT fact_order.order_id)，单位 %，粒度月。
+    alias: [ 会员渗透率, 会员渗透, 会员订单占比 ]
+    formula: "COUNT(DISTINCT CASE WHEN fact_order.member_id IS NOT NULL THEN fact_order.order_id END)/COUNT(DISTINCT fact_order.order_id)"
+    unit: "%"
+    relevant_columns: [ fact_order.member_id, fact_order.order_id ]
+    visible_roles: [ hq, region, area ]
+    version: 1
+    enabled: true
+
+  - name: channel_share
+    description: 渠道占比，口径 SUM(fact_order.order_amount) OVER (PARTITION BY dim_channel.channel_type)/SUM(SUM(fact_order.order_amount)) OVER ()，单位 %，粒度月。
+    alias: [ 渠道占比, 渠道结构, 线上占比 ]
+    formula: "SUM(fact_order.order_amount) OVER (PARTITION BY dim_channel.channel_type)/SUM(SUM(fact_order.order_amount)) OVER ()"
+    unit: "%"
+    relevant_columns: [ fact_order.order_amount, fact_order.channel_id ]
+    visible_roles: [ hq, region ]
+    version: 1
+    enabled: true
+
+  - name: sssg
+    description: 同店增长 SSSG，口径 本期可比门店 GMV / 去年同期可比门店 GMV − 1（可比=两期均营业），单位 %，粒度月/年。
+    alias: [ 同店增长, 同店销售增长, SSSG ]
+    formula: "本期可比门店 GMV / 去年同期可比门店 GMV − 1（可比=两期均营业）"
+    unit: "%"
+    relevant_columns: [ dws_store_day.gmv, dim_store.store_id, dim_store.open_date, dim_store.close_date ]
+    visible_roles: [ hq, region, area ]
+    version: 1
+    enabled: true
+
+  - name: wow
+    description: 周环比 WoW，口径 本周 GMV / 上周 GMV − 1，单位 %，粒度周，周键取 dim_date.week_key。
+    alias: [ 周环比, WoW, 环比增长 ]
+    formula: "本周 GMV / 上周 GMV − 1"
+    unit: "%"
+    relevant_columns: [ dws_store_day.gmv, dim_date.week_key ]
+    visible_roles: [ hq, region, area, supervisor, store, franchisee ]
+    version: 1
+    enabled: true
+
+  - name: yoy
+    description: 月同比 YoY，口径 本月 GMV / 去年同月同期日 GMV − 1（可比日），单位 %，粒度月。
+    alias: [ 月同比, YoY, 同比增长 ]
+    formula: "本月 GMV / 去年同月同期日 GMV − 1（**可比日**）"
+    unit: "%"
+    relevant_columns: [ dws_store_day.gmv, dim_date.month_key ]
+    visible_roles: [ hq, region, area, supervisor, store, franchisee ]
+    version: 1
+    enabled: true
+
+  - name: ytd
+    description: YTD 累计，口径 SUM(fact_order.order_amount) WHERE date_id BETWEEN 年初 AND 今日，单位元，粒度年。
+    alias: [ YTD, 年累计, 年初至今累计 ]
+    formula: "SUM(fact_order.order_amount) WHERE date_id BETWEEN 年初 AND 今日"
+    unit: 元
+    relevant_columns: [ fact_order.order_amount, fact_order.date_id ]
+    visible_roles: [ hq, region, area, supervisor, store, franchisee ]
+    version: 1
+    enabled: true
+
+  - name: target_achievement
+    description: 达成率，口径 SUM(dws_store_day.gmv)/SUM(fact_target.target_gmv)，单位 %。目标取自 fact_target(store_id, month_key, target_gmv)；该表不在元数据表清单内，生成 SQL 时需自行 JOIN。粒度：月。
+    alias: [ 达成率, 目标达成, 完成率 ]
+    formula: "SUM(dws_store_day.gmv)/SUM(fact_target.target_gmv)"
+    unit: "%"
+    relevant_columns: [ dws_store_day.gmv, dws_store_day.store_id, dws_store_day.date_id ]
+    visible_roles: [ hq, region, area, store ]
+    version: 1
+    enabled: true
+
+  - name: store_month_rank
+    description: 店均月销排名。按门店所属组织分区、按月销售额降序排名；组织经 dim_store.org_id 关联 dim_org。粒度：月。
+    alias: [ 门店排名, 月销排名, 店均排名 ]
+    formula: "RANK() OVER (PARTITION BY dim_store.org_id ORDER BY SUM(ads_store_month.gmv) DESC)"
+    unit: 名次
+    relevant_columns: [ ads_store_month.store_id, ads_store_month.month_key, ads_store_month.gmv, dim_store.store_id, dim_store.org_id ]
+    visible_roles: [ hq, region, area, supervisor ]
+    version: 1
+    enabled: true
+
+  - name: closure_rate
+    description: 闭店率，口径 期内闭店数 / 期初门店数（dim_store.close_date），单位 %，粒度月。
+    alias: [ 闭店率, 关店率, 门店流失率 ]
+    formula: "期内闭店数 / 期初门店数（`dim_store.close_date`）"
+    unit: "%"
+    relevant_columns: [ dim_store.close_date, dim_store.store_id ]
+    visible_roles: [ hq, region ]
+    version: 1
+    enabled: true
+
+  - name: topsku_concentration
+    description: TopSKU 集中度，口径 Top10 SKU 金额 / 总金额，单位 %，粒度月。
+    alias: [ TopSKU集中度, 头部SKU占比, 集中度 ]
+    formula: "Top10 SKU 金额 / 总金额"
+    unit: "%"
+    relevant_columns: [ fact_order_line.amount, fact_order_line.product_id ]
+    visible_roles: [ hq, region ]
+    version: 1
+    enabled: true
+
+  - name: sell_through_rate
+    description: 动销率，口径 有销量 SKU / 在售 SKU，单位 %，粒度周；当前缺在售 SKU 快照，未启用。
+    alias: [ 动销率, 动销比 ]
+    formula: "有销量 SKU / 在售 SKU"
+    unit: "%"
+    relevant_columns: []
+    visible_roles: []
+    version: 1
+    enabled: false
+    disabled_reason: 缺在售 SKU 快照，无法确定分母
+
+  - name: out_of_stock_rate
+    description: 缺货率，口径 缺货 SKU·时长 / 应售 SKU·时长，单位 %，粒度周；当前缺库存快照，未启用。
+    alias: [ 缺货率, 断货率 ]
+    formula: "缺货 SKU·时长 / 应售 SKU·时长"
+    unit: "%"
+    relevant_columns: []
+    visible_roles: []
+    version: 1
+    enabled: false
+    disabled_reason: 缺 snapshot_inventory 库存快照数据
+
+  - name: inventory_turnover_days
+    description: 库存周转天数，口径 平均库存 / 日均销货成本，单位天，粒度月；当前缺库存快照，未启用。
+    alias: [ 库存周转天数, 周转天数, 库存周转 ]
+    formula: "平均库存 / 日均销货成本"
+    unit: 天
+    relevant_columns: []
+    visible_roles: []
+    version: 1
+    enabled: false
+    disabled_reason: 缺 snapshot_inventory 库存快照数据
+
+  - name: labor_efficiency
+    description: 人效，口径 GMV / 在岗人时，单位元/时，粒度月；当前缺排班数据，未启用。
+    alias: [ 人效, 人均产出, 每小时产出 ]
+    formula: "GMV / 在岗人时"
+    unit: 元/时
+    relevant_columns: []
+    visible_roles: []
+    version: 1
+    enabled: false
+    disabled_reason: 缺排班（在岗人时）数据
