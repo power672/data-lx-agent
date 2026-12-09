@@ -13,7 +13,8 @@
 - K3 正确性：字段类型裁剪、确定性 ID
 """
 
-from datetime import date
+from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
 from uuid import NAMESPACE_DNS, uuid5
 
@@ -44,6 +45,15 @@ EMBEDDING_BATCH_SIZE = 10
 def _parse_date(v: str | None) -> date | None:
     """配置层的 ISO 日期字符串 → date；空值返回 None，格式错抛 ValueError。"""
     return date.fromisoformat(v) if v else None
+
+
+def _jsonable(v):
+    """把查询结果里的非 JSON 原生类型转成可序列化值（DECIMAL/日期）。"""
+    if isinstance(v, Decimal):
+        return str(v)
+    if isinstance(v, (datetime, date)):
+        return v.isoformat()
+    return v
 
 
 class MetaKnowledgeService:
@@ -123,7 +133,7 @@ class MetaKnowledgeService:
                         name=column.name,
                         type=column_types.get(column.name, ""),
                         role=column.role,
-                        examples=column_values,
+                        examples=[_jsonable(v) for v in column_values],
                         description=column.description,
                         alias=column.alias,
                         table_id=table.name,
@@ -186,7 +196,7 @@ class MetaKnowledgeService:
                 column_info.name, column_info.description, column_info.alias
             )
             texts.append(text)
-            ids.append(self._deterministic_id("column", text))
+            ids.append(self._deterministic_id("column", f"{column_info.table_id}.{text}"))
             payloads.append(self._convert_column_info_to_qdrant(column_info))
 
         embeddings = await self._embed_in_batches(texts)
