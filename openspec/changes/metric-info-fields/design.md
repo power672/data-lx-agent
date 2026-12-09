@@ -86,7 +86,7 @@ meta_config.yaml (MetricConfig)
 
 | 场景 | 处理 |
 |---|---|
-| 旧数据无新列值 | `to_model` 兜底：`enabled or 1`、`version or 1`，其余 `None` |
+| 旧数据无新列值 | `to_model` 兜底：`enabled = True if orm.enabled is None else bool(orm.enabled)`（**不得写 `or 1`**）；`version = 1 if orm.version is None else orm.version`；其余 `None` |
 | 旧 `meta_config.yaml`（无新字段） | `MetricConfig` 默认值补齐，构建不报错 |
 | 回滚 | `ALTER TABLE ... DROP COLUMN` 7 列；因未改任何既有列，回滚无数据损失 |
 
@@ -124,6 +124,6 @@ git diff --stat
 | 风险 | 对冲 |
 |---|---|
 | `ALTER` 加到一半失败 | 逐列执行并打印进度；重跑幂等 |
-| mapper 兜底写成 `enabled or 1`，把 0 当 1 | **必须写 `1 if orm.enabled is None else orm.enabled`**；验收里要有 `enabled=0` 的读回用例 |
+| mapper 兜底写成 `enabled or 1`，把 0 当 1 | **必须写 `True if orm.enabled is None else bool(orm.enabled)`**；验收里要有 `enabled=0` 的读回用例 |
 | 停用指标仍被向量化 | 验收：把 1 个指标置 0 后重建，Qdrant 点数应 +N−1 |
 | 有人顺手改 `filter_metric` | tasks 明确"节点零改动"，`git diff` 校验 |

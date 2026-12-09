@@ -42,6 +42,7 @@
 | `visible_roles` | 与 `org-scope-auth.md` 的角色枚举一致 |
 | `enabled` | `false` 时**不进召回语料**，模型不得答该指标 |
 | `version` | 口径变更时 +1，旧版本保留（可追溯） |
+| `disabled_reason` | `enabled=false` 时必填，写明缺什么数据 |
 
 ---
 

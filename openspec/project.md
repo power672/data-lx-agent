@@ -90,7 +90,7 @@
 ### 约束 C · 数据架构
 
 - **C1**：MySQL 三库分离 —— `meta`（元数据中心）+ `dw`（模拟数仓引擎，只读）+ `chat`（会话数据），不可混用；会话数据只能写入 `chat`。
-- **C2**：元数据 4 张表固定 —— `table_info`、`column_info`、`metric_info`、`column_metric`。
+- **C2**：元数据 4 张表固定 —— `table_info`、`column_info`、`metric_info`、`column_metric`。表名与表数不变；**允许加列**，加列须走变更。当前 `metric_info` 含 7 个扩展列（B3）。
 - **C3**：字段语义角色必须支持 `primary_key` / `foreign_key` / `measure`（度量）/ `dimension`（维度），这是 NL2SQL 语义导航的核心。
 - **C4**：三路召回缺一不可 —— Qdrant（字段 + 指标向量）、ES（维度取值全文）、MySQL（元数据持久化）。
 
