@@ -60,33 +60,27 @@ except Exception as e:
 不按用例数判断——避免 M1 扩充用例后门禁静默失效。
 子集运行打印 [GATE] SKIP (subset) 并 exit 0。
 
-## 6. check_contracts.py（三条探针）
+## 6. check_contracts.py（四条探针）
 
-新建 data-lx-agent/scripts/check_contracts.py，一次跑完三项，任一失败 exit 1。
+新建 data-lx-agent/scripts/check_contracts.py，一次跑完四项，任一失败 exit 1。
 
 输出格式固定：
 
 ```
-[1/3] gitignore 误伤      ... OK / FAIL（列出被忽略的 .py）
-[2/3] 向量点数一致        ... OK（column 72/72, metric 20/20）/ FAIL
-[3/3] L0 条款映射         ... OK（10 条已登记）/ FAIL（列出未登记条款）
+[1/4] gitignore 误伤      ... OK / FAIL（列出被忽略的 .py）
+[2/4] 向量点数一致        ... OK（column 72/72, metric 20/20）/ FAIL
+[3/4] L0 条款映射         ... OK（10 条已登记）/ FAIL（列出未登记条款）
+[4/4] 合并留痕            ... OK（每次都命中 changelog）/ FAIL（列出缺失的变更名）
 [check_contracts] PASS / FAIL
 ```
 
-探针 ①：gitignore 误伤
+| 探针 | 做法 | 来历 |
+|---|---|---|
+| ① gitignore 误伤 | 对 data-lx-agent/app 下所有 .py 执行 git check-ignore；任一命中即 FAIL | models/ 规则曾吃掉 21 个文件 |
+| ② 向量点数一致 | Qdrant column 集合点数 == meta.column_info 行数；Qdrant metric 集合点数 == meta.metric_info 中 enabled=1 的行数 | 列向量 ID 未带表名，73 点塌成 70（T0b 修复） |
+| ③ L0 条款映射 | 扫 openspec/specs/*.md，提取所有 [L0] 小节标题；与脚本内的映射表比对，缺登记即 FAIL | 检索契约 §2 写「三路缺一不可」但节点无 try/except（审计发现） |
+| ④ 合并留痕 | 扫 changes/archive/*/specs/*/ 得到每个归档变更涉及的能力；再扫 specs/<cap>/changelog.md；若某归档变更在对应 changelog 中找不到记录 → FAIL | 漏合并 1 次（semantic-slots） |
 
-对 data-lx-agent/app 下所有 .py 执行 git check-ignore；
-任一命中即 FAIL（models/ 规则曾吃掉 21 个文件）
-
-探针 ②：向量点数一致
-
-Qdrant column 集合点数 == meta.column_info 行数
-Qdrant metric 集合点数 == meta.metric_info 中 enabled=1 的行数
-
-探针 ③：L0 条款映射
-
-扫 openspec/specs/*.md，提取所有 [L0] 小节标题；
-与脚本内的映射表比对，缺登记即 FAIL。
 映射表按「小节」登记，sql-security 的 [L0] 四道防线拆为 4 条，
 故总数为 10（4 + 其余 6 份各 1 条）。
 
