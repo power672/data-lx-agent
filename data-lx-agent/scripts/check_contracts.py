@@ -1,0 +1,226 @@
+"""只读契约探针：四条，一次跑完，任一失败 exit 1
+
+1. gitignore 误伤：data-lx-agent/app 下的 .py 被 .gitignore 吃掉 → 代码不会进版本库
+2. 向量点数一致：Qdrant 集合点数 == meta 元数据行数
+3. L0 条款映射：每份基线的 [L0] 小节都要有登记在案的验证器
+4. 合并留痕：每个归档能力变更都能在其 changelog 里找到记录
+
+只读：不写任何文件。
+运行：cd data-lx-agent && uv run python scripts/check_contracts.py
+"""
+
+import asyncio
+import subprocess
+import sys
+from pathlib import Path
+
+import requests
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from app.conf.app_config import app_config  # noqa: E402
+
+REPO = ROOT.parent
+SPECS_DIR = REPO / "openspec" / "specs"
+ARCHIVE_DIR = REPO / "openspec" / "changes" / "archive"
+
+# L0 条款 → 验证器映射（键：<能力>#<标题片段>，宽松匹配：标题含片段即命中）
+L0_MAP = {
+    "sql-security#四道防线": "eval C07 + 单测",
+    "sse-protocol#核心字段": "eval 全量 + 前端解析",
+    "query-api#鉴权契约": "待实现（M1）",
+    "conversation-storage#归属契约": "待实现（M1）",
+    "org-scope-auth#行级": "待实现（M1）",
+    "retrieval-contract#三路缺一不可": "eval C04 + 停 ES 人工验证（L2）",
+    "metric-governance#唯一来源": "check_meta_yaml（停用指标不入向量库）",
+    "metric-governance#口径变更流程": "版本递增 + 变更评审（L2）",
+    "metric-governance#口径正确性的证明": "eval 13 条复算 + 三轮对照",
+    "retrieval-contract#变更规则": "变更提案 + 评审（L2）",
+}
+
+
+def _db_count(sql: str) -> int:
+    """在 meta 库上取单值计数。"""
+
+    async def _run() -> int:
+        cfg = app_config.db_meta
+        url = (
+            f"mysql+asyncmy://{cfg.user}:{cfg.password}"
+            f"@{cfg.host}:{cfg.port}/{cfg.database}?charset=utf8mb4"
+        )
+        engine = create_async_engine(url, pool_pre_ping=True)
+        try:
+            async with engine.connect() as conn:
+                result = await conn.execute(text(sql))
+                return int(result.scalar_one())
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(_run())
+
+
+def _qdrant_points(collection: str) -> int:
+    cfg = app_config.qdrant
+    url = f"http://{cfg.host}:{cfg.port}/collections/{collection}"
+    resp = requests.get(url, timeout=5)
+    resp.raise_for_status()
+    return int(resp.json()["result"]["points_count"])
+
+
+def probe_gitignore() -> tuple[bool, list[str]]:
+    """探针①：app 下的 .py 是否被 .gitignore 误伤。"""
+    files = sorted(
+        p.relative_to(REPO).as_posix() for p in (ROOT / "app").rglob("*.py")
+    )
+    proc = subprocess.run(
+        ["git", "-C", str(REPO), "check-ignore", "--stdin"],
+        input="\n".join(files),
+        text=True,
+        capture_output=True,
+    )
+    ignored = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    return (not ignored), ignored
+
+
+def probe_points() -> tuple[bool, str, list[str]]:
+    """探针②：Qdrant 点数与 meta 行数是否一致。"""
+    col_actual = _qdrant_points("data-lx-agent-column")
+    col_expect = _db_count("SELECT COUNT(*) FROM meta.column_info")
+    met_actual = _qdrant_points("data-lx-agent-metric")
+    met_expect = _db_count("SELECT COUNT(*) FROM meta.metric_info WHERE enabled = 1")
+
+    detail = f"column {col_actual}/{col_expect}, metric {met_actual}/{met_expect}"
+    problems = []
+    if col_actual != col_expect:
+        problems.append(f"column 实际 {col_actual} ≠ 期望 {col_expect}")
+    if met_actual != met_expect:
+        problems.append(f"metric 实际 {met_actual} ≠ 期望 {met_expect}")
+    return (not problems), detail, problems
+
+
+def probe_l0() -> tuple[bool, int, list[str]]:
+    """探针③：每份基线的 [L0] 小节是否都有登记的验证器。"""
+    headings: list[tuple[str, str]] = []
+    for spec in sorted(SPECS_DIR.glob("*/spec.md")):
+        cap = spec.parent.name
+        for line in spec.read_text(encoding="utf-8").splitlines():
+            if not line.startswith("## ") or "[L0]" not in line:
+                continue
+            title = line.lstrip("#").strip()
+            headings.append((cap, title))
+
+    unregistered = []
+    for cap, title in headings:
+        hit = any(
+            key.split("#", 1)[0] == cap and key.split("#", 1)[1] in title
+            for key in L0_MAP
+        )
+        if not hit:
+            unregistered.append(f"{cap}: {title}")
+    return (not unregistered), len(headings), unregistered
+
+
+def probe_merge_trace() -> tuple[bool, int, list[str]]:
+    """探针④：归档变更涉及的能力，在其 changelog 中是否有记录。
+
+    能力 delta 既可能是目录 specs/<cap>/，也可能是文件 specs/<cap>.md；
+    只保留 openspec/specs/<cap>/ 确实存在的能力，早期任务规格（t1-…、s1-…）跳过。
+    """
+    trace: dict[str, set[str]] = {}
+    for change_dir in sorted(ARCHIVE_DIR.iterdir()):
+        specs_dir = change_dir / "specs"
+        if not specs_dir.is_dir():
+            continue
+        caps = set()
+        for entry in specs_dir.iterdir():
+            if entry.is_dir() and (SPECS_DIR / entry.name).is_dir():
+                caps.add(entry.name)
+            elif entry.suffix == ".md" and (SPECS_DIR / entry.stem).is_dir():
+                caps.add(entry.stem)
+        if caps:
+            trace[change_dir.name] = caps
+
+    missing = []
+    for change, caps in trace.items():
+        for cap in sorted(caps):
+            changelog = SPECS_DIR / cap / "changelog.md"
+            content = changelog.read_text(encoding="utf-8") if changelog.exists() else ""
+            if change not in content:
+                missing.append(f"{change} → {cap}")
+    return (not missing), len(trace), missing
+
+
+def main() -> int:
+    failed = False
+
+    # 探针①
+    try:
+        ok, ignored = probe_gitignore()
+        if ok:
+            print("[1/4] gitignore 误伤      ... OK")
+        else:
+            failed = True
+            print("[1/4] gitignore 误伤      ... FAIL")
+            for item in ignored:
+                print(f"       - {item}")
+    except Exception as e:  # noqa: BLE001
+        failed = True
+        print("[1/4] gitignore 误伤      ... FAIL")
+        print(f"       - 异常：{type(e).__name__}: {e}")
+
+    # 探针②
+    try:
+        ok, detail, problems = probe_points()
+        if ok:
+            print(f"[2/4] 向量点数一致        ... OK（{detail}）")
+        else:
+            failed = True
+            print("[2/4] 向量点数一致        ... FAIL")
+            for item in problems:
+                print(f"       - {item}")
+    except Exception as e:  # noqa: BLE001
+        failed = True
+        print("[2/4] 向量点数一致        ... FAIL")
+        print(f"       - 异常：{type(e).__name__}: {e}")
+
+    # 探针③
+    try:
+        ok, total, unregistered = probe_l0()
+        if ok:
+            print(f"[3/4] L0 条款映射         ... OK（{total} 条已登记）")
+        else:
+            failed = True
+            print("[3/4] L0 条款映射         ... FAIL")
+            for item in unregistered:
+                print(f"       - {item}")
+    except Exception as e:  # noqa: BLE001
+        failed = True
+        print("[3/4] L0 条款映射         ... FAIL")
+        print(f"       - 异常：{type(e).__name__}: {e}")
+
+    # 探针④
+    try:
+        ok, total, missing = probe_merge_trace()
+        if ok:
+            print(f"[4/4] 合并留痕            ... OK（{total} 个归档变更均有记录）")
+        else:
+            failed = True
+            print("[4/4] 合并留痕            ... FAIL")
+            for item in missing:
+                print(f"       - {item}")
+        print("       （仅检测「有 delta 文件但未留痕」；delta 缺失后手工并入的情形无法自动检测）")
+    except Exception as e:  # noqa: BLE001
+        failed = True
+        print("[4/4] 合并留痕            ... FAIL")
+        print(f"       - 异常：{type(e).__name__}: {e}")
+
+    print(f"[check_contracts] {'FAIL' if failed else 'PASS'}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
