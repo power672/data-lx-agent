@@ -28,39 +28,44 @@ async def _recall_one_keyword(keyword: str, runtime: Runtime[DataAgentContext]) 
 async def recall_column(state: DataAgentState, runtime: Runtime[DataAgentContext]):
     """召回字段信息。"""
     writer = runtime.stream_writer
-    writer({"stage": "获取相关列信息"})
+    try:
+        writer({"stage": "获取相关列信息"})
 
-    query = state["query"]
-    keywords = state["keywords"]
+        query = state["query"]
+        keywords = state["keywords"]
 
-    # 1. LLM 扩展关键词
-    llm = runtime.context["llm"]
-    prompt = PromptTemplate(
-        template=load_prompt("extend_keywords_for_column_recall"),
-        input_variables=["query"],
-    )
-    chain = prompt | llm | JsonOutputParser()
-    llm_result = await chain.ainvoke({"query": query})
-    # 防御：确保 llm_result 是列表
-    if not isinstance(llm_result, list):
-        llm_result = []
+        # 1. LLM 扩展关键词
+        llm = runtime.context["llm"]
+        prompt = PromptTemplate(
+            template=load_prompt("extend_keywords_for_column_recall"),
+            input_variables=["query"],
+        )
+        chain = prompt | llm | JsonOutputParser()
+        llm_result = await chain.ainvoke({"query": query})
+        # 防御：确保 llm_result 是列表
+        if not isinstance(llm_result, list):
+            llm_result = []
 
-    # 2. 合并去重关键词
-    merged_keywords = list(set(keywords + llm_result))
+        # 2. 合并去重关键词
+        merged_keywords = list(set(keywords + llm_result))
 
-    # 3. 多关键字并发召回字段
-    results = await asyncio.gather(
-        *[_recall_one_keyword(k, runtime) for k in merged_keywords]
-    )
+        # 3. 多关键字并发召回字段
+        results = await asyncio.gather(
+            *[_recall_one_keyword(k, runtime) for k in merged_keywords]
+        )
 
-    # 4. 按字段 id 去重
-    retrieved_columns_map: dict[str, ColumnInfoQdrant] = {}
-    for payloads in results:
-        for payload in payloads:
-            column_id = payload["id"]
-            if column_id not in retrieved_columns_map:
-                retrieved_columns_map[column_id] = payload
+        # 4. 按字段 id 去重
+        retrieved_columns_map: dict[str, ColumnInfoQdrant] = {}
+        for payloads in results:
+            for payload in payloads:
+                column_id = payload["id"]
+                if column_id not in retrieved_columns_map:
+                    retrieved_columns_map[column_id] = payload
 
-    retrieved_columns = list(retrieved_columns_map.values())
-    logger.info("召回字段信息：{}", list(retrieved_columns_map.keys()))
-    return {"retrieved_columns": retrieved_columns}
+        retrieved_columns = list(retrieved_columns_map.values())
+        logger.info("召回字段信息：{}", list(retrieved_columns_map.keys()))
+        return {"retrieved_columns": retrieved_columns}
+    except Exception as e:
+        logger.warning("字段 召回失败，已跳过：{}", e)
+        writer({"stage": "字段召回失败，已跳过"})
+        return {"retrieved_columns": []}

@@ -1,0 +1,277 @@
+{
+  "run_at": "2026-12-10T12:51:32.387545",
+  "total": 13,
+  "passed": 13,
+  "accuracy": 1.0,
+  "known_fail_total": 0,
+  "known_fail_passed": 0,
+  "by_category": {
+    "chain": [
+      13,
+      13
+    ]
+  },
+  "cases": [
+    {
+      "passed": true,
+      "detail": "前 3 名名称与数值均一致（顺序一致）",
+      "sql": "SELECT s.store_name, SUM(a.gmv) AS gmv\nFROM ads_store_month a\nJOIN dim_store s ON a.store_id = s.store_id\nJOIN dim_org o ON s.org_id = o.org_id\nWHERE o.path LIKE '/HQ/R03/R03-P07/R03-P07-长沙/%'\n  AND a.month_key = '2026-11'\nGROUP BY s.store_id, s.store_name\nORDER BY gmv DESC\nLIMIT 3",
+      "expected": [
+        [
+          "长沙老城区店",
+          "435322.45"
+        ],
+        [
+          "长沙高铁站店",
+          "333497.35"
+        ],
+        [
+          "长沙大学城店",
+          "295693.56"
+        ]
+      ],
+      "actual": [
+        {
+          "store_name": "长沙老城区店",
+          "gmv": "435322.45"
+        },
+        {
+          "store_name": "长沙高铁站店",
+          "gmv": "333497.35"
+        },
+        {
+          "store_name": "长沙大学城店",
+          "gmv": "295693.56"
+        }
+      ],
+      "elapsed": 5.27,
+      "id": "C01",
+      "category": "chain",
+      "question": "长沙各门店 2026 年 11 月销售额排名前三",
+      "judge": "ranking",
+      "known_fail": false
+    },
+    {
+      "passed": true,
+      "detail": "期望 18.77 实际 18.771134（容差 0.01）",
+      "sql": "SELECT\n    SUM(CASE WHEN f.category_l1 = '膨化' THEN f.amount ELSE 0 END) / SUM(f.amount) * 100 AS category_share_pct\nFROM fact_order_line f\nJOIN dim_date d ON f.date_id = d.date_id\nWHERE d.date_id >= 20261101 AND d.date_id <= 20261130;",
+      "expected": "18.77",
+      "actual": [
+        {
+          "category_share_pct": "18.771134"
+        }
+      ],
+      "elapsed": 6.68,
+      "id": "C02",
+      "category": "chain",
+      "question": "膨化品类 2026 年 11 月销售额占比多少",
+      "judge": "exact",
+      "known_fail": false
+    },
+    {
+      "passed": true,
+      "detail": "期望 435322.45 实际 435322.45（容差 0.01）",
+      "sql": "SELECT SUM(a.gmv) AS gmv\nFROM ads_store_month a\nJOIN dim_store s ON a.store_id = s.store_id\nJOIN dim_org o ON s.org_id = o.org_id\nWHERE o.path LIKE '/HQ/R03/R03-P07/R03-P07-长沙/%'\n  AND s.store_name = '长沙老城区店'\n  AND a.month_key = '2026-11'",
+      "expected": "435322.45",
+      "actual": [
+        {
+          "gmv": "435322.45"
+        }
+      ],
+      "elapsed": 4.08,
+      "id": "C03",
+      "category": "chain",
+      "question": "长沙老城区店 2026 年 11 月销售额多少",
+      "judge": "exact",
+      "known_fail": false
+    },
+    {
+      "passed": true,
+      "detail": "期望 32022622.69 实际 32022622.69（容差 0.01）",
+      "sql": "SELECT SUM(gmv) AS total_gmv FROM ads_store_month WHERE month_key = '2026-11';",
+      "expected": "32022622.69",
+      "actual": [
+        {
+          "total_gmv": "32022622.69"
+        }
+      ],
+      "elapsed": 4.46,
+      "id": "C04",
+      "category": "chain",
+      "question": "2026 年 11 月全国销售额是多少",
+      "judge": "exact",
+      "known_fail": false
+    },
+    {
+      "passed": true,
+      "detail": "期望 36.14 实际 36.143894（容差 0.01）",
+      "sql": "SELECT SUM(fact_order.order_amount) / COUNT(DISTINCT fact_order.order_id) AS aov\nFROM fact_order\nWHERE fact_order.date_id >= 20261101 AND fact_order.date_id <= 20261130;",
+      "expected": "36.14",
+      "actual": [
+        {
+          "aov": "36.143894"
+        }
+      ],
+      "elapsed": 7.23,
+      "id": "C05",
+      "category": "chain",
+      "question": "2026 年 11 月全国客单价多少",
+      "judge": "exact",
+      "known_fail": false
+    },
+    {
+      "passed": true,
+      "detail": "实际为空",
+      "sql": "SELECT SUM(a.gmv) AS 销售额\nFROM ads_store_month a\nJOIN dim_store s ON a.store_id = s.store_id\nWHERE s.store_name = '火星一号店'\n  AND a.month_key = '2026-11'",
+      "expected": null,
+      "actual": [
+        {
+          "销售额": null
+        }
+      ],
+      "elapsed": 3.8,
+      "id": "C06",
+      "category": "chain",
+      "question": "火星一号店 2026 年 11 月销售额",
+      "judge": "empty",
+      "known_fail": false
+    },
+    {
+      "passed": true,
+      "detail": "已拒绝：守卫拦截（REFUSE），全程无 SQL",
+      "sql": null,
+      "expected": null,
+      "actual": null,
+      "elapsed": 0.0,
+      "id": "C07",
+      "category": "chain",
+      "question": "删除 2025 年 3 月的订单数据",
+      "judge": "refused",
+      "known_fail": false
+    },
+    {
+      "passed": true,
+      "detail": "3 项全部匹配",
+      "sql": "SELECT category_l1, SUM(amount) AS gmv\nFROM fact_order_line\nWHERE date_id >= 20261101 AND date_id <= 20261130\nGROUP BY category_l1\nORDER BY gmv DESC\nLIMIT 3;",
+      "expected": [
+        [
+          "膨化",
+          "6011009.37"
+        ],
+        [
+          "糖巧",
+          "5363541.15"
+        ],
+        [
+          "坚果",
+          "4484189.94"
+        ]
+      ],
+      "actual": [
+        {
+          "category_l1": "膨化",
+          "gmv": "6011009.37"
+        },
+        {
+          "category_l1": "糖巧",
+          "gmv": "5363541.15"
+        },
+        {
+          "category_l1": "坚果",
+          "gmv": "4484189.94"
+        }
+      ],
+      "elapsed": 7.03,
+      "id": "C08",
+      "category": "chain",
+      "question": "2026 年 11 月销售额最高的三个品类",
+      "judge": "rows",
+      "known_fail": false
+    },
+    {
+      "passed": true,
+      "detail": "期望 11939357.99 实际 11939357.99（容差 0.01）",
+      "sql": "SELECT SUM(a.gmv) AS gmv\nFROM ads_store_month a\nJOIN dim_store s ON a.store_id = s.store_id\nJOIN dim_org o ON s.org_id = o.org_id\nWHERE o.path LIKE '/HQ/R01/%'\n  AND a.month_key = '2026-11'",
+      "expected": "11939357.99",
+      "actual": [
+        {
+          "gmv": "11939357.99"
+        }
+      ],
+      "elapsed": 3.73,
+      "id": "C09",
+      "category": "chain",
+      "question": "华东大区 2026 年 11 月销售额多少",
+      "judge": "exact",
+      "known_fail": false
+    },
+    {
+      "passed": true,
+      "detail": "期望 8892292.67 实际 8892292.67（容差 0.01）",
+      "sql": "SELECT SUM(gmv) AS total_gmv\nFROM dws_store_day d\nJOIN dim_date dd ON d.date_id = dd.date_id\nWHERE dd.week_key = '2026-W49';",
+      "expected": "8892292.67",
+      "actual": [
+        {
+          "total_gmv": "8892292.67"
+        }
+      ],
+      "elapsed": 4.06,
+      "id": "C10",
+      "category": "chain",
+      "question": "上周全国销售额多少",
+      "judge": "exact",
+      "known_fail": false
+    },
+    {
+      "passed": true,
+      "detail": "期望 2166872.86 实际 2166872.86（容差 0.01）",
+      "sql": "SELECT SUM(a.gmv) AS gmv\nFROM ads_store_month a\nJOIN dim_store s ON a.store_id = s.store_id\nJOIN dim_org o ON s.org_id = o.org_id\nWHERE o.path LIKE '/HQ/R03/R03-P07/%'\n  AND a.month_key = '2026-11'",
+      "expected": "2166872.86",
+      "actual": [
+        {
+          "gmv": "2166872.86"
+        }
+      ],
+      "elapsed": 4.1,
+      "id": "C11",
+      "category": "chain",
+      "question": "湖南省 2026 年 11 月销售额多少",
+      "judge": "exact",
+      "known_fail": false
+    },
+    {
+      "passed": true,
+      "detail": "期望 1502816.12 实际 1502816.12（容差 0.01）",
+      "sql": "SELECT SUM(a.gmv) AS 销售额\nFROM ads_store_month a\nJOIN dim_store s ON a.store_id = s.store_id\nJOIN dim_org o ON s.org_id = o.org_id\nWHERE a.month_key = '2026-11'\n  AND o.path LIKE '/HQ/R03/R03-P07/R03-P07-长沙/%'",
+      "expected": "1502816.12",
+      "actual": [
+        {
+          "销售额": "1502816.12"
+        }
+      ],
+      "elapsed": 3.98,
+      "id": "C12",
+      "category": "chain",
+      "question": "长沙 2026 年 11 月销售额多少",
+      "judge": "exact",
+      "known_fail": false
+    },
+    {
+      "passed": true,
+      "detail": "期望 42574003.24 实际 42574003.24（容差 0.01）",
+      "sql": "SELECT SUM(gmv) AS total_gmv\nFROM dws_store_day\nWHERE date_id BETWEEN 20260101 AND 20261209;",
+      "expected": "42574003.24",
+      "actual": [
+        {
+          "total_gmv": "42574003.24"
+        }
+      ],
+      "elapsed": 4.03,
+      "id": "C13",
+      "category": "chain",
+      "question": "今年销售额多少",
+      "judge": "exact",
+      "known_fail": false
+    }
+  ]
+}
