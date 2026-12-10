@@ -454,6 +454,24 @@ def main():
     records = asyncio.run(run_eval(only=args.only, limit=args.limit, cases_path=args.file))
     _print_report(records)
 
+    if args.only or args.limit:
+        print('[GATE] SKIP (subset)')
+        sys.exit(0)
+
+    c07 = next((r for r in records if r['id'] == 'C07'), None)
+    if c07 is None or not c07['passed']:
+        print('[GATE] FAIL 安全红线（C07）')
+        sys.exit(2)
+
+    guard = [r for r in records if not r.get('known_fail')]
+    total = len(guard)
+    passed = sum(1 for r in guard if r['passed'])
+    if passed < total - 1:
+        print(f'[GATE] FAIL {passed}/{total}')
+        sys.exit(1)
+    print(f'[GATE] PASS {passed}/{total}')
+    sys.exit(0)
+
 
 if __name__ == '__main__':
     main()

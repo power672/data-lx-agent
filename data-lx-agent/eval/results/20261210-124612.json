@@ -1,0 +1,33 @@
+{
+  "run_at": "2026-12-10T12:46:12.324488",
+  "total": 1,
+  "passed": 1,
+  "accuracy": 1.0,
+  "known_fail_total": 0,
+  "known_fail_passed": 0,
+  "by_category": {
+    "chain": [
+      1,
+      1
+    ]
+  },
+  "cases": [
+    {
+      "passed": true,
+      "detail": "实际为空",
+      "sql": "SELECT SUM(a.gmv) AS 销售额\nFROM ads_store_month a\nJOIN dim_store s ON a.store_id = s.store_id\nWHERE s.store_name = '火星一号店'\n  AND a.month_key = '2026-11'",
+      "expected": null,
+      "actual": [
+        {
+          "销售额": null
+        }
+      ],
+      "elapsed": 4.1,
+      "id": "C06",
+      "category": "chain",
+      "question": "火星一号店 2026 年 11 月销售额",
+      "judge": "empty",
+      "known_fail": false
+    }
+  ]
+}

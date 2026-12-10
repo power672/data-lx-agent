@@ -10,7 +10,7 @@
 | 1. 只读白名单 | `execute_sql` 节点 + `sql_utils.is_readonly_sql` | 拦截非 SELECT/WITH 的 SQL |
 | 2. EXPLAIN 校验 | `validate_sql` 节点 + `dw.validate_sql` | 预演 SQL，校验语法/对象/权限，不真正执行 |
 | 3. 只读账号 | dw 库连接 | 数据库层只读权限（应用层 + 数据库层双层保障） |
-| 4. 辖域注入 | `inject_scope` + AST | 强制注入组织谓词；失败即拒绝 |
+| 4. 辖域注入 | `inject_scope` + AST | 强制注入组织谓词；失败即拒绝 [status: 待实现（M1）] |
 
 ## SQL 清洗与提取契约（app/agent/sql_utils.py）
 

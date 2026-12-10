@@ -74,7 +74,7 @@ class DataAgentState(TypedDict):
     metric_infos: list[MetricInfoState]         # 封装指标信息
     date_info: DateInfoState                    # 时间信息
     db_info: DBInfoState                        # 数据库环境信息
-    org_scope: Optional[OrgScopeState]          # 组织范围（resolve_org 解析结果，未识别为 None）
+    org_scope: Optional[OrgScopeState]          # 业务范围 biz_scope（resolve_org 解析结果），非权限辖域
     time_range: Optional[TimeRangeState]        # 时间范围（resolve_time 解析结果，未识别为 None）
     scope_hint: str                             # 注入 generate_sql 的结构化文本，空串表示无
     as_of: Optional[str]                        # 时间基准 yyyyMMdd，未传为 None
