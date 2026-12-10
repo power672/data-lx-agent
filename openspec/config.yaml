@@ -18,7 +18,7 @@ context: |
   - 查询必须注入组织辖域（P1）：身份由 Authorization 解出，注入失败即拒绝，不得降级放行。
   - 指标只能取 enabled（P2）：口径唯一来源为 meta.metric_info，禁止在提示词或代码里硬编码口径。
   - 查询接口用 SSE 流式返回：[L0] stage/sql/result/error 四字段不可删改、类型不可变；[L1] 扩展字段需先在 sse-protocol.md 登记表登记，前端必须忽略未知字段。
-  - 多轮对话以 thread_id 区分会话，chat_history 从 MySQL 的 chat 库读取、最多 5 轮；MemorySaver 仅作运行时状态（详见 openspec/specs/conversation-storage.md）。
+  - 多轮对话以 thread_id 区分会话，chat_history 从 MySQL 的 chat 库读取、最多 5 轮；MemorySaver 仅作运行时状态（详见 openspec/specs/conversation-storage/spec.md）。
   - 目录结构以 core + repositories 分层为准（clients 与 core 并存）。
   - 所有 artifacts 使用简体中文编写。
 

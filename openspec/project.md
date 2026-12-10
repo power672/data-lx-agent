@@ -120,10 +120,10 @@
 
 **E1**：查询接口用 **SSE（Server-Sent Events）** 流式返回，实时推送执行阶段与结果。
 - **E2**：响应字段分两级。`[L0]` `stage` / `sql` / `result` / `error` 四字段**不可删、不可改名、类型不可变**；
-  `[L1]` 扩展字段必须先在 `openspec/specs/sse-protocol.md` 的登记表写入后方可推送。
+  `[L1]` 扩展字段必须先在 `openspec/specs/sse-protocol/spec.md` 的登记表写入后方可推送。
   前端**必须忽略未知字段**。
 **E3**：接口框架为 FastAPI，使用其流式响应、中间件、生命周期事件、依赖注入能力。
-- **E4**：多轮对话记忆 —— 以 `thread_id` 区分会话，`chat_history` 从 MySQL `chat` 库读取（最近 5 轮）；LangGraph MemorySaver 仅作运行时状态，不再作为历史来源。详见 `openspec/specs/query-api.md` 与 `openspec/specs/conversation-storage.md`。
+- **E4**：多轮对话记忆 —— 以 `thread_id` 区分会话，`chat_history` 从 MySQL `chat` 库读取（最近 5 轮）；LangGraph MemorySaver 仅作运行时状态，不再作为历史来源。详见 `openspec/specs/query-api/spec.md` 与 `openspec/specs/conversation-storage/spec.md`。
 
 ---
 
