@@ -1,10 +1,11 @@
-"""只读契约探针：五条，一次跑完，任一失败 exit 1
+"""只读契约探针：六条，一次跑完，任一失败 exit 1
 
 1. gitignore 误伤：data-lx-agent/app 下的 .py 被 .gitignore 吃掉 → 代码不会进版本库
 2. 向量点数一致：Qdrant 集合点数 == meta 元数据行数
 3. L0 条款映射：每份基线的 [L0] 小节都要有登记在案的验证器
 4. 合并留痕：每个归档能力变更都能在其 changelog 里找到记录
 5. tasks 完成度：在途变更的 tasks.md 须用复选框且全部勾选
+6. proposal 格式：在途变更的 proposal.md 须含 `## Why` 与 `## What Changes`
 
 只读：不写任何文件。
 运行：cd data-lx-agent && uv run python scripts/check_contracts.py
@@ -185,6 +186,29 @@ def probe_tasks() -> tuple[bool, int, list[str]]:
     return (not problems), total, problems
 
 
+def probe_proposal() -> tuple[bool, int, list[str]]:
+    """探针⑥：在途变更的 proposal.md 是否含 `## Why` 与 `## What Changes`。"""
+    problems = []
+    total = 0
+    for change_dir in sorted(CHANGES_DIR.iterdir()):
+        if not change_dir.is_dir() or change_dir.name == "archive":
+            continue
+        proposal = change_dir / "proposal.md"
+        if not proposal.is_file():
+            continue
+        total += 1
+        heads = [
+            line.strip()
+            for line in proposal.read_text(encoding="utf-8").splitlines()
+            if line.startswith("## ")
+        ]
+        if not any(h.startswith("## Why") for h in heads):
+            problems.append(f"{change_dir.name}/proposal.md 缺 ## Why")
+        if not any(h.startswith("## What Changes") for h in heads):
+            problems.append(f"{change_dir.name}/proposal.md 缺 ## What Changes")
+    return (not problems), total, problems
+
+
 def main() -> int:
     failed = False
 
@@ -192,76 +216,91 @@ def main() -> int:
     try:
         ok, ignored = probe_gitignore()
         if ok:
-            print("[1/5] gitignore 误伤      ... OK")
+            print("[1/6] gitignore 误伤      ... OK")
         else:
             failed = True
-            print("[1/5] gitignore 误伤      ... FAIL")
+            print("[1/6] gitignore 误伤      ... FAIL")
             for item in ignored:
                 print(f"       - {item}")
     except Exception as e:  # noqa: BLE001
         failed = True
-        print("[1/5] gitignore 误伤      ... FAIL")
+        print("[1/6] gitignore 误伤      ... FAIL")
         print(f"       - 异常：{type(e).__name__}: {e}")
 
     # 探针②
     try:
         ok, detail, problems = probe_points()
         if ok:
-            print(f"[2/5] 向量点数一致        ... OK（{detail}）")
+            print(f"[2/6] 向量点数一致        ... OK（{detail}）")
         else:
             failed = True
-            print("[2/5] 向量点数一致        ... FAIL")
+            print("[2/6] 向量点数一致        ... FAIL")
             for item in problems:
                 print(f"       - {item}")
     except Exception as e:  # noqa: BLE001
         failed = True
-        print("[2/5] 向量点数一致        ... FAIL")
+        print("[2/6] 向量点数一致        ... FAIL")
         print(f"       - 异常：{type(e).__name__}: {e}")
 
     # 探针③
     try:
         ok, total, unregistered = probe_l0()
         if ok:
-            print(f"[3/5] L0 条款映射         ... OK（{total} 条已登记）")
+            print(f"[3/6] L0 条款映射         ... OK（{total} 条已登记）")
         else:
             failed = True
-            print("[3/5] L0 条款映射         ... FAIL")
+            print("[3/6] L0 条款映射         ... FAIL")
             for item in unregistered:
                 print(f"       - {item}")
     except Exception as e:  # noqa: BLE001
         failed = True
-        print("[3/5] L0 条款映射         ... FAIL")
+        print("[3/6] L0 条款映射         ... FAIL")
         print(f"       - 异常：{type(e).__name__}: {e}")
 
     # 探针④
     try:
         ok, total, missing = probe_merge_trace()
         if ok:
-            print(f"[4/5] 合并留痕            ... OK（{total} 个归档变更均有记录）")
+            print(f"[4/6] 合并留痕            ... OK（{total} 个归档变更均有记录）")
         else:
             failed = True
-            print("[4/5] 合并留痕            ... FAIL")
+            print("[4/6] 合并留痕            ... FAIL")
             for item in missing:
                 print(f"       - {item}")
         print("       （仅检测「有 delta 文件但未留痕」；delta 缺失后手工并入的情形无法自动检测）")
     except Exception as e:  # noqa: BLE001
         failed = True
-        print("[4/5] 合并留痕            ... FAIL")
+        print("[4/6] 合并留痕            ... FAIL")
         print(f"       - 异常：{type(e).__name__}: {e}")
 
     # 探针⑤
     try:
         ok, total, problems = probe_tasks()
         if ok:
-            print(f"[5/5] tasks 完成度        ... OK（{total} 个在途变更均已完成）")
+            print(f"[5/6] tasks 完成度        ... OK（{total} 个在途变更均已完成）")
         else:
             failed = True
-            print("[5/5] tasks 完成度        ... FAIL")
+            print("[5/6] tasks 完成度        ... FAIL")
             for item in problems:
                 print(f"       - {item}")
     except Exception as e:  # noqa: BLE001
         failed = True
-        print("[5/5] tasks 完成度        ... FAIL")
+        print("[5/6] tasks 完成度        ... FAIL")
+        print(f"       - 异常：{type(e).__name__}: {e}")
+
+    # 探针⑥
+    try:
+        ok, total, problems = probe_proposal()
+        if ok:
+            print(f"[6/6] proposal 格式       ... OK（{total} 个在途变更均合规）")
+        else:
+            failed = True
+            print("[6/6] proposal 格式       ... FAIL")
+            for item in problems:
+                print(f"       - {item}")
+    except Exception as e:  # noqa: BLE001
+        failed = True
+        print("[6/6] proposal 格式       ... FAIL")
         print(f"       - 异常：{type(e).__name__}: {e}")
 
     print(f"[check_contracts] {'FAIL' if failed else 'PASS'}")
