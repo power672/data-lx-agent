@@ -69,3 +69,26 @@ openspec validate --specs                       # 每份报缺 Purpose/Requireme
 openspec validate baseline-consistency          # valid, exit 0
 git diff --diff-filter=M --stat openspec/specs  # 空
 ```
+
+## 8. 修正（2026-12-10）：对齐已完成
+
+§5 与 §6 的「放弃对齐」结论已被推翻。原因是当时的实验**没有试到最接近可行的路径**：
+
+| 实验 | 做了什么 | 结果 |
+|---|---|---|
+| 一 | 基线加 Purpose/Requirements 骨架 | ✗ Requirement 无 Scenario |
+| 二 | 单需求包装（1 个 Requirement + 1 个 Scenario） | ✗ Requirement 正文无 SHALL |
+| 三 | 每条 Requirement 补含 SHALL 的正文 | ✓ archive 成功（2026-12-10） |
+
+**关键发现**：`### Requirement:` 的正文必须含 `SHALL` 或 `MUST` 且非空，
+否则是 ERROR（不是 WARNING）。补上这一句后，表格可原样保留在需求正文下，
+整份基线即可通过校验并被 archive 正确合并。
+
+结果：9 份基线全部改写完成，`validate --specs` 9 passed，
+`archive` 端到端合并成功（`+1 added / ~0 / -0`，表格零丢失）。
+
+**定位修正**：OpenSpec 从「格式校验器」升级为「完整工作流」——
+归档改用 `openspec archive`，手工合并取消；changelog 与探针④ 保留作兜底。
+
+**教训**：说不行为之前，要确认已试过最接近可行的那条路。
+前两次实验都停在「差一步」的位置，就下了结论。
