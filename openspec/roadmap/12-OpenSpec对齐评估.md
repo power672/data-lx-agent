@@ -92,3 +92,17 @@ git diff --diff-filter=M --stat openspec/specs  # 空
 
 **教训**：说不行为之前，要确认已试过最接近可行的那条路。
 前两次实验都停在「差一步」的位置，就下了结论。
+
+### 遗留 warning（明确接受）
+
+`openspec validate --specs` 常驻 2 条 WARNING：
+
+- `eval-contract` requirements[0]（用例集）：13 行用例表计入需求正文，>500 字符
+- `sse-protocol` requirements[1]（核心字段）：四字段表同理
+
+原因：本项目基线是"契约手册"体裁，表格即契约内容；工具的 >500 字符建议面向
+"短句 + 场景"的写法。
+
+决定：**接受，不拆分、不挪附录。** 拆会削弱可读性与血缘，收益仅为消除 warning。
+
+若将来需要零 warning，可按"每条需求拆 3–4 行表"处理，届时单独评估。
