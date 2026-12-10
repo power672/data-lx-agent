@@ -108,7 +108,7 @@ def probe_l0() -> tuple[bool, int, list[str]]:
     for spec in sorted(SPECS_DIR.glob("*/spec.md")):
         cap = spec.parent.name
         for line in spec.read_text(encoding="utf-8").splitlines():
-            if not line.startswith("## ") or "[L0]" not in line:
+            if not line.startswith(("## ", "### ")) or "[L0]" not in line:
                 continue
             title = line.lstrip("#").strip()
             headings.append((cap, title))

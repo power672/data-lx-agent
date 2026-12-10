@@ -3,9 +3,16 @@
 > 版本 v2 · 新增基线。落地 `project.md` 约束 P2（口径唯一）。
 > **status: 部分实现** —— 口径已在 `conf/meta_config*.yaml` 定义，版本/启用字段待 M0-5 落地。
 
+## Purpose
+指标治理 SHALL 让每个指标的口径只有一个来源、一个版本、一套证明方式，
+使同名指标在任何区域、任何时间都算出同一个数。
+
+## Requirements
+
 ---
 
-## 1. 唯一来源 [L0]
+### Requirement: 唯一来源 [L0]
+指标定义 SHALL 只来自 `meta` 库 `metric_info` 表，且仅 `enabled = true` 可被使用。
 
 指标定义**只能**来自 `meta` 库 `metric_info` 表，且 `enabled = true`。
 
@@ -18,9 +25,18 @@
 
 **推论**：`generate_sql` 的上下文只允许出现"已启用指标的名称与口径描述"，不得出现未启用指标。
 
+#### Scenario: 改口径只改一处
+- **WHEN** 需要调整某个指标的口径
+- **THEN** 只改 `metric_info`，不改提示词或代码里的公式
+
+#### Scenario: 停用指标不入上下文
+- **WHEN** 指标 `enabled = false`
+- **THEN** 不出现于 `generate_sql` 的上下文，模型不得答该指标
+
 ---
 
-## 2. 指标条目结构（M0-5 后生效） [L1]
+### Requirement: 指标条目结构（M0-5 后生效） [L1]
+指标条目 SHALL 按下列字段与约束定义，口径变更时 `version` 递增且旧版本保留。
 
 ```yaml
 - name: AOV
@@ -44,9 +60,14 @@
 | `version` | 口径变更时 +1，旧版本保留（可追溯） |
 | `disabled_reason` | `enabled=false` 时必填，写明缺什么数据 |
 
+#### Scenario: 口径变更升版本
+- **WHEN** 某指标的 `formula` 被修改
+- **THEN** `version` 加 1，旧版本记录保留可追溯
+
 ---
 
-## 3. 24 个指标的范围 [L1]
+### Requirement: 24 个指标的范围 [L1]
+指标范围 SHALL 为 24 个（20 启用 / 4 停用），停用项必须写明缺什么数据。
 
 清单与状态以 `openspec/roadmap/08-设计-M0-5-指标口径与知识库重建.md` §4.2 为准。
 
@@ -62,9 +83,14 @@
 **停用指标的硬要求**：`enabled: false` + `disabled_reason`（写明缺什么数据）。
 不得用"暂无数据"含糊处理——那会让模型编一个数出来。
 
+#### Scenario: 数量与状态核对
+- **WHEN** 核对指标范围
+- **THEN** 总数为 24，启用 20、停用 4，且 4 个停用项各有 `disabled_reason`
+
 ---
 
-## 4. 口径变更流程 [L0]
+### Requirement: 口径变更流程 [L0]
+口径变更 SHALL 走完提案 → 影响评估 → 评审 → 改 YAML → 重建 → 评测 → 归档七个步骤。
 
 ```
 提案（为什么改、影响哪些指标、前后差异）
@@ -78,9 +104,14 @@
 
 **禁止**：直接改 YAML 不升 version；改完不重建知识库；改完不跑评测。
 
+#### Scenario: 变更按流程落地
+- **WHEN** 提交一次口径变更
+- **THEN** 依次完成影响评估、评审、`version +1`、重建知识库、跑评测、归档，缺一步即不合规
+
 ---
 
-## 5. 口径正确性的证明方式 [L0]
+### Requirement: 口径正确性的证明方式 [L0]
+口径正确性 SHALL 由 gold SQL、评测用例与边界说明三者共同证明。
 
 每个启用的指标必须满足：
 
@@ -90,9 +121,14 @@
 
 > 没有 gold SQL 的指标，视为"未验证"，不得在简历/汇报中声称"已实现"。
 
+#### Scenario: 无 gold 即未验证
+- **WHEN** 某指标缺 gold SQL
+- **THEN** 视为未验证，不得声称"已实现"
+
 ---
 
-## 6. 验收标准
+### Requirement: 验收标准
+验收标准 SHALL 由下列 5 条构成。
 
 - [ ] `metric_info` 中启用的指标数 = 20，停用 = 4，且停用项有 `disabled_reason`
 - [ ] 每个启用指标有 gold SQL 与至少 1 条评测用例
@@ -100,9 +136,14 @@
 - [ ] 代码中不含指标公式（grep 检查 `SUM(` 出现在非 SQL 上下文的硬编码）
 - [ ] 改口径后评测全过且 version 递增
 
+#### Scenario: 五项逐条可验
+- **WHEN** 执行基线验收
+- **THEN** 上列 5 条逐条可复现
+
 ---
 
-## 7. 已知边界
+### Requirement: 已知边界
+已知边界 SHALL 如实列出超出本期范围的口径事项。
 
 | 项 | 说明 |
 |---|---|
@@ -110,74 +151,85 @@
 | 同比的"可比日" | 由 `time-semantics`（M2）定义，本基线只要求"不得用整月硬比" |
 | 排名口径 | 同指标内排名，不跨指标混合排名 |
 
+#### Scenario: 超范围口径如实说明
+- **WHEN** 询问集团/加盟结算口径或跨指标排名
+- **THEN** 说明不在本期范围或不属于本口径，不自行给出数
+
 ---
 
-## 8. 增量契约（B3 / M0-5 · 2026-12）
+**增量契约（B3 / M0-5 · 2026-12）**
 
-### 8.1 metric_info 结构
+### Requirement: metric_info 结构
+`metric_info` SHALL 为 12 列，既有 5 列的类型与可空性不得改动。
 
 `meta.metric_info` 必须为 12 列：原 5 列（id / name / description / relevant_columns / alias）
 + formula / unit / enabled / version / effective_from / visible_roles / disabled_reason。
 既有 5 列的类型与可空性不得改动。
 
 #### Scenario: 旧数据可读
-- Given 表内已有仅含原 5 列的指标行
-- When 执行迁移脚本
-- Then 旧行 enabled=1、version=1，读取不报错
+- **GIVEN** 表内已有仅含原 5 列的指标行
+- **WHEN** 执行迁移脚本
+- **THEN** 旧行 enabled=1、version=1，读取不报错
 
-### 8.2 停用指标的存储与召回
+### Requirement: 停用指标的存储与召回
+停用指标 SHALL 写入 MySQL 留档，但不得进入向量索引。
 
 enabled=false 的指标必须写入 MySQL（治理留档），但不得进入向量索引。
 
 #### Scenario: 重建时排除
-- Given 1 个指标 enabled=false
-- When 重建指标向量
-- Then Qdrant 点数比全启用时少 1，且该指标仍在 MySQL 中
+- **GIVEN** 1 个指标 enabled=false
+- **WHEN** 重建指标向量
+- **THEN** Qdrant 点数比全启用时少 1，且该指标仍在 MySQL 中
 
-### 8.3 配置层日期类型
+### Requirement: 配置层日期类型
+配置层日期 SHALL 用 ISO 字符串、实体层用 `datetime.date`，坏值显式抛 `ValueError`。
 
 配置 YAML 的 effective_from 为 ISO 字符串（YYYY-MM-DD）；实体层为 datetime.date。
 转换必须在构造实体时显式完成，格式错误抛 ValueError，不得依赖数据库隐式转换。
 
 #### Scenario: 坏值必须报错
-- Given effective_from='2026/12/01'
-- When 构造实体
-- Then 抛 ValueError，且不写入数据库
+- **GIVEN** effective_from='2026/12/01'
+- **WHEN** 构造实体
+- **THEN** 抛 ValueError，且不写入数据库
 
-### 8.4 链式模型元数据范围
+### Requirement: 链式模型元数据范围
+元数据 SHALL 覆盖 10 张表、24 个指标，其中 20 个启用、4 个停用并带原因。
 
 元数据必须覆盖 10 张表、24 个指标；其中 20 个 enabled=true，
 4 个 enabled=false 且带 disabled_reason（动销率 / 缺货率 / 库存周转天数 / 人效）。
 
 #### Scenario: 停用项可解释
-- Given 4 个指标依赖尚未造数的数据源
-- When 导入元数据
-- Then 它们 enabled=false 且 disabled_reason 写明缺什么数据
+- **GIVEN** 4 个指标依赖尚未造数的数据源
+- **WHEN** 导入元数据
+- **THEN** 它们 enabled=false 且 disabled_reason 写明缺什么数据
 
-### 8.5 重建幂等
+### Requirement: 重建幂等
+重建 SHALL 幂等，连续两次重建后计数与向量点数完全不变。
 
 连续两次重建，meta 四表计数与 Qdrant 点数必须完全不变。
 
 #### Scenario: 二次重建
-- Given 已成功重建一次
-- When 再执行一次相同重建
-- Then table_info=10、metric_info=24、Qdrant 点数不变
+- **GIVEN** 已成功重建一次
+- **WHEN** 再执行一次相同重建
+- **THEN** table_info=10、metric_info=24、Qdrant 点数不变
 
-### 8.6 指标口径（formula）
+### Requirement: 指标口径（formula）
+`formula` SHALL 用口径说明 + 全限定列名，不得使用短别名。
 
 指标的 `formula` 必须是口径说明 + 全限定列名（`表.列`），不得使用短别名（如 `f.` / `l.` / `d.`）；
 JOIN 由生成阶段补齐，不写进 formula。
 
 #### Scenario: 短别名不被接受
-- Given 某指标的 formula 写成 `SUM(f.order_amount)`
-- When 校验元数据配置
-- Then 视为不合格，必须改写为 `SUM(fact_order.order_amount)`
+- **GIVEN** 某指标的 formula 写成 `SUM(f.order_amount)`
+- **WHEN** 校验元数据配置
+- **THEN** 视为不合格，必须改写为 `SUM(fact_order.order_amount)`
 
-### 8.7 表级 role 词汇
+### Requirement: 表级 role 词汇
+表级 `role` SHALL 只能是 `dim` / `fact` / `agg` 三者之一。
 
 表的 `role` 只能是 `dim` / `fact` / `agg` 三者之一，不得新增其它值。
 
 #### Scenario: 汇总层用 agg
-- Given `dws_store_day`、`ads_store_month` 属预聚合层
-- When 写入元数据
-- Then 其 `role` 为 `agg`，与维度表 `dim`、明细事实表 `fact` 区分
+- **GIVEN** `dws_store_day`、`ads_store_month` 属预聚合层
+- **WHEN** 写入元数据
+- **THEN** 其 `role` 为 `agg`，与维度表 `dim`、明细事实表 `fact` 区分
