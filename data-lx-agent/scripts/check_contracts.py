@@ -1,15 +1,17 @@
-"""只读契约探针：四条，一次跑完，任一失败 exit 1
+"""只读契约探针：五条，一次跑完，任一失败 exit 1
 
 1. gitignore 误伤：data-lx-agent/app 下的 .py 被 .gitignore 吃掉 → 代码不会进版本库
 2. 向量点数一致：Qdrant 集合点数 == meta 元数据行数
 3. L0 条款映射：每份基线的 [L0] 小节都要有登记在案的验证器
 4. 合并留痕：每个归档能力变更都能在其 changelog 里找到记录
+5. tasks 完成度：在途变更的 tasks.md 须用复选框且全部勾选
 
 只读：不写任何文件。
 运行：cd data-lx-agent && uv run python scripts/check_contracts.py
 """
 
 import asyncio
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -26,6 +28,7 @@ from app.conf.app_config import app_config  # noqa: E402
 
 REPO = ROOT.parent
 SPECS_DIR = REPO / "openspec" / "specs"
+CHANGES_DIR = REPO / "openspec" / "changes"
 ARCHIVE_DIR = REPO / "openspec" / "changes" / "archive"
 
 # L0 条款 → 验证器映射（键：<能力>#<标题片段>，宽松匹配：标题含片段即命中）
@@ -154,6 +157,34 @@ def probe_merge_trace() -> tuple[bool, int, list[str]]:
     return (not missing), len(trace), missing
 
 
+def probe_tasks() -> tuple[bool, int, list[str]]:
+    """探针⑤：在途变更的 tasks.md 是否用复选框且全部完成。"""
+    problems = []
+    total = 0
+    for change_dir in sorted(CHANGES_DIR.iterdir()):
+        if not change_dir.is_dir() or change_dir.name == "archive":
+            continue
+        tasks = change_dir / "tasks.md"
+        if not tasks.is_file():
+            continue
+        total += 1
+        text = tasks.read_text(encoding="utf-8")
+        boxes = [
+            line.strip()
+            for line in text.splitlines()
+            if re.match(r"^\s*[-*] \[", line)
+        ]
+        if not boxes:
+            problems.append(
+                f"{change_dir.name}/tasks.md 无复选框，openspec archive 不会校验完成度"
+            )
+            continue
+        unchecked = sum(1 for line in boxes if re.match(r"^[-*] \[ \]", line))
+        if unchecked:
+            problems.append(f"{change_dir.name}/tasks.md 有 {unchecked} 项未完成")
+    return (not problems), total, problems
+
+
 def main() -> int:
     failed = False
 
@@ -161,61 +192,76 @@ def main() -> int:
     try:
         ok, ignored = probe_gitignore()
         if ok:
-            print("[1/4] gitignore 误伤      ... OK")
+            print("[1/5] gitignore 误伤      ... OK")
         else:
             failed = True
-            print("[1/4] gitignore 误伤      ... FAIL")
+            print("[1/5] gitignore 误伤      ... FAIL")
             for item in ignored:
                 print(f"       - {item}")
     except Exception as e:  # noqa: BLE001
         failed = True
-        print("[1/4] gitignore 误伤      ... FAIL")
+        print("[1/5] gitignore 误伤      ... FAIL")
         print(f"       - 异常：{type(e).__name__}: {e}")
 
     # 探针②
     try:
         ok, detail, problems = probe_points()
         if ok:
-            print(f"[2/4] 向量点数一致        ... OK（{detail}）")
+            print(f"[2/5] 向量点数一致        ... OK（{detail}）")
         else:
             failed = True
-            print("[2/4] 向量点数一致        ... FAIL")
+            print("[2/5] 向量点数一致        ... FAIL")
             for item in problems:
                 print(f"       - {item}")
     except Exception as e:  # noqa: BLE001
         failed = True
-        print("[2/4] 向量点数一致        ... FAIL")
+        print("[2/5] 向量点数一致        ... FAIL")
         print(f"       - 异常：{type(e).__name__}: {e}")
 
     # 探针③
     try:
         ok, total, unregistered = probe_l0()
         if ok:
-            print(f"[3/4] L0 条款映射         ... OK（{total} 条已登记）")
+            print(f"[3/5] L0 条款映射         ... OK（{total} 条已登记）")
         else:
             failed = True
-            print("[3/4] L0 条款映射         ... FAIL")
+            print("[3/5] L0 条款映射         ... FAIL")
             for item in unregistered:
                 print(f"       - {item}")
     except Exception as e:  # noqa: BLE001
         failed = True
-        print("[3/4] L0 条款映射         ... FAIL")
+        print("[3/5] L0 条款映射         ... FAIL")
         print(f"       - 异常：{type(e).__name__}: {e}")
 
     # 探针④
     try:
         ok, total, missing = probe_merge_trace()
         if ok:
-            print(f"[4/4] 合并留痕            ... OK（{total} 个归档变更均有记录）")
+            print(f"[4/5] 合并留痕            ... OK（{total} 个归档变更均有记录）")
         else:
             failed = True
-            print("[4/4] 合并留痕            ... FAIL")
+            print("[4/5] 合并留痕            ... FAIL")
             for item in missing:
                 print(f"       - {item}")
         print("       （仅检测「有 delta 文件但未留痕」；delta 缺失后手工并入的情形无法自动检测）")
     except Exception as e:  # noqa: BLE001
         failed = True
-        print("[4/4] 合并留痕            ... FAIL")
+        print("[4/5] 合并留痕            ... FAIL")
+        print(f"       - 异常：{type(e).__name__}: {e}")
+
+    # 探针⑤
+    try:
+        ok, total, problems = probe_tasks()
+        if ok:
+            print(f"[5/5] tasks 完成度        ... OK（{total} 个在途变更均已完成）")
+        else:
+            failed = True
+            print("[5/5] tasks 完成度        ... FAIL")
+            for item in problems:
+                print(f"       - {item}")
+    except Exception as e:  # noqa: BLE001
+        failed = True
+        print("[5/5] tasks 完成度        ... FAIL")
         print(f"       - 异常：{type(e).__name__}: {e}")
 
     print(f"[check_contracts] {'FAIL' if failed else 'PASS'}")
