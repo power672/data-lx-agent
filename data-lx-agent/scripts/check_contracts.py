@@ -28,9 +28,6 @@ if str(ROOT) not in sys.path:
 from app.conf.app_config import app_config  # noqa: E402
 
 REPO = ROOT.parent
-SPECS_DIR = REPO / "openspec" / "specs"
-CHANGES_DIR = REPO / "openspec" / "changes"
-ARCHIVE_DIR = REPO / "openspec" / "changes" / "archive"
 
 # L0 条款 → 验证器映射（键：<能力>#<标题片段>，宽松匹配：标题含片段即命中）
 L0_MAP = {
@@ -106,10 +103,12 @@ def probe_points() -> tuple[bool, str, list[str]]:
     return (not problems), detail, problems
 
 
-def probe_l0() -> tuple[bool, int, list[str]]:
+def probe_l0(root: Path | None = None) -> tuple[bool, int, list[str]]:
     """探针③：每份基线的 [L0] 小节是否都有登记的验证器。"""
+    root = root if root is not None else ROOT
+    specs = root.parent / "openspec" / "specs"
     headings: list[tuple[str, str]] = []
-    for spec in sorted(SPECS_DIR.glob("*/spec.md")):
+    for spec in sorted(specs.glob("*/spec.md")):
         cap = spec.parent.name
         for line in spec.read_text(encoding="utf-8").splitlines():
             if not line.startswith(("## ", "### ")) or "[L0]" not in line:
@@ -128,11 +127,13 @@ def probe_l0() -> tuple[bool, int, list[str]]:
     return (not unregistered), len(headings), unregistered
 
 
-def probe_tasks() -> tuple[bool, int, list[str]]:
+def probe_tasks(root: Path | None = None) -> tuple[bool, int, list[str]]:
     """探针④：在途变更的 tasks.md 是否用复选框且全部完成。"""
+    root = root if root is not None else ROOT
+    changes = root.parent / "openspec" / "changes"
     problems = []
     total = 0
-    for change_dir in sorted(CHANGES_DIR.iterdir()):
+    for change_dir in sorted(changes.iterdir()):
         if not change_dir.is_dir() or change_dir.name == "archive":
             continue
         tasks = change_dir / "tasks.md"
@@ -156,11 +157,13 @@ def probe_tasks() -> tuple[bool, int, list[str]]:
     return (not problems), total, problems
 
 
-def probe_proposal() -> tuple[bool, int, list[str]]:
+def probe_proposal(root: Path | None = None) -> tuple[bool, int, list[str]]:
     """探针⑤：在途变更的 proposal.md 是否含 `## Why` 与 `## What Changes`。"""
+    root = root if root is not None else ROOT
+    changes = root.parent / "openspec" / "changes"
     problems = []
     total = 0
-    for change_dir in sorted(CHANGES_DIR.iterdir()):
+    for change_dir in sorted(changes.iterdir()):
         if not change_dir.is_dir() or change_dir.name == "archive":
             continue
         proposal = change_dir / "proposal.md"
@@ -179,15 +182,15 @@ def probe_proposal() -> tuple[bool, int, list[str]]:
     return (not problems), total, problems
 
 
-def _count_add_node() -> int:
+def _count_add_node(root: Path) -> int:
     """graph.py 里 add_node 的调用次数。"""
-    graph_py = ROOT / "app" / "agent" / "graph.py"
+    graph_py = root / "app" / "agent" / "graph.py"
     return len(re.findall(r"\badd_node\(", graph_py.read_text(encoding="utf-8")))
 
 
-def _count_eval_cases() -> int:
+def _count_eval_cases(root: Path) -> int:
     """eval/cases_chain.yaml 的用例条数（`- id:` 行数）。"""
-    cases = ROOT / "eval" / "cases_chain.yaml"
+    cases = root / "eval" / "cases_chain.yaml"
     return len(
         re.findall(r"^- id:", cases.read_text(encoding="utf-8"), flags=re.MULTILINE)
     )
@@ -221,16 +224,20 @@ def _to_int(token: str) -> int:
     return _CN_DIGITS[token]
 
 
-def probe_doc_facts() -> tuple[bool, int, list[str]]:
+def probe_doc_facts(root: Path | None = None) -> tuple[bool, int, list[str]]:
     """探针⑥：AGENTS.md / README.md 的关键数字是否与真值一致。
 
     每组数字的正则必须恰好命中 1 处：命中 0 处说明句式被改，
     命中多处说明重复表述，两者都按失败处理（无法判定该信哪个）。
     """
-    n_nodes = _count_add_node()
-    n_cases = _count_eval_cases()
-    n_specs = len([p for p in SPECS_DIR.iterdir() if p.is_dir()])
-    n_changes = len([p for p in ARCHIVE_DIR.iterdir() if p.is_dir()])
+    root = root if root is not None else ROOT
+    specs = root.parent / "openspec" / "specs"
+    changes = root.parent / "openspec" / "changes"
+    archive = changes / "archive"
+    n_nodes = _count_add_node(root)
+    n_cases = _count_eval_cases(root)
+    n_specs = len([p for p in specs.iterdir() if p.is_dir()])
+    n_changes = len([p for p in archive.iterdir() if p.is_dir()])
     n_probes = _count_probes()
 
     checks = [
@@ -245,7 +252,7 @@ def probe_doc_facts() -> tuple[bool, int, list[str]]:
 
     problems = []
     for rel_path, label, pattern, expect in checks:
-        text = (REPO / rel_path).read_text(encoding="utf-8")
+        text = (root.parent / rel_path).read_text(encoding="utf-8")
         hits = re.findall(pattern, text)
         if len(hits) != 1:
             problems.append(
@@ -294,7 +301,7 @@ def main() -> int:
 
     # 探针③
     try:
-        ok, total, unregistered = probe_l0()
+        ok, total, unregistered = probe_l0(ROOT)
         if ok:
             print(f"[3/6] L0 条款映射         ... OK（{total} 条已登记）")
         else:
@@ -309,7 +316,7 @@ def main() -> int:
 
     # 探针④
     try:
-        ok, total, problems = probe_tasks()
+        ok, total, problems = probe_tasks(ROOT)
         if ok:
             print(f"[4/6] tasks 完成度        ... OK（{total} 个在途变更均已完成）")
         else:
@@ -324,7 +331,7 @@ def main() -> int:
 
     # 探针⑤
     try:
-        ok, total, problems = probe_proposal()
+        ok, total, problems = probe_proposal(ROOT)
         if ok:
             print(f"[5/6] proposal 格式       ... OK（{total} 个在途变更均合规）")
         else:
@@ -339,7 +346,7 @@ def main() -> int:
 
     # 探针⑥
     try:
-        ok, total, problems = probe_doc_facts()
+        ok, total, problems = probe_doc_facts(ROOT)
         if ok:
             print(f"[6/6] 文档数字一致        ... OK（{total} 组数字与真值一致）")
         else:
