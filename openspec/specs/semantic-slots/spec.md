@@ -2,7 +2,7 @@
 
 > 版本 2026-12（原 delta 来自 archive/semantic-slots，2026-12-10 补并入基线）
 
-> 落地 C5（path 前缀）与 C6（时间键）。status: 待实现（apply 阶段）。
+> 落地 C5（path 前缀）与 C6（时间键）。status: 已实现（2026-12-10 归档，节点 resolve_org / resolve_time）
 
 ## Purpose
 语义槽解析 SHALL 在生成 SQL 之前，把问句里的组织名与相对时间词解析成确定值，

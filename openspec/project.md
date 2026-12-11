@@ -33,8 +33,14 @@
 ### 1.2 不在范围内（Out of Scope）
 
 - 数仓 ETL、数仓建模（`dw` 为本地模拟数仓，由 seed 脚本生成；运行时只读）
-- 用户权限体系、登录鉴权
+- 完整的账号体系（注册 / 登录页 / 权限管理后台）
+- 组织间多租户隔离（本项目是单组织内多角色，非 SaaS）
 - 对数据仓库业务数据的任何写入
+
+> 注：**鉴权与辖域强制不在排除之列** —— 铁律 P1 要求查询必须注入组织谓词，
+> 因此服务端需解析身份（`Authorization`）并做行级/列级/指标级过滤；
+> 排除的是「账号体系」与「多租户」，不是「校验与限域」。
+> 对应变更：M1b（鉴权 + 行级辖域注入 + 会话归属）。
 
 ---
 
@@ -65,7 +71,7 @@
 
 - **P1（辖域强制）**：任何数据查询必须注入组织辖域谓词（`org_path` 前缀）；
   注入失败或解析不出表/字段时**拒绝执行**，不得降级放行。
-- **P2（口径唯一）**：指标只能取自 `meta_info.metric_info` 且 `enabled = true`；
+- **P2（口径唯一）**：指标只能取自 `meta.metric_info` 且 `enabled = true`；
   口径变更必须走 OpenSpec 变更，禁止在提示词或代码中硬编码口径。
 - **K1（知识库幂等）**：知识库构建为清空重建，重复执行不产生重复数据。
 
@@ -141,8 +147,14 @@ data-lx-agent/
 ├── docker-compose.yml               # 基础服务编排（参考 openspec/reference/）
 ├── conf/
 │   ├── app_config.yaml              # 全局参数（logging/db_meta/db_dw/qdrant/embedding/es）
-│   └── meta_config.yaml             # 知识库同步专用（表/指标定义）
+│   ├── meta_config_chain.yaml       # 知识库同步专用（当前：14 表 / 24 指标）
+│   └── meta_config.yaml             # 已作废（超市模型遗留，勿用于构建）
 ├── prompts/                         # 智能体提示词（7 个 .prompt）
+├── eval/                            # 评测用例与结果（基线 cases_chain.yaml）
+├── tests/                           # 守卫单测（pytest）
+├── frontend/                        # React + Echarts 前端
+├── scripts/                         # 顶层工具脚本（契约探针 / 元数据校验 / 冒烟）
+├── data/                            # 本地数据目录（不入库）
 ├── logs/                            # 日志目录
 └── app/
     ├── conf/                        # 配置结构定义（OmegaConf）
@@ -153,6 +165,7 @@ data-lx-agent/
     ├── services/                    # Service 层（meta_knowledge_service、query_service）
     ├── scripts/                     # 脚本入口（build_meta_knowledge.py）
     ├── agent/                       # 智能体（graph/state/context/llm/nodes）
+    ├── prompt/                      # 提示词加载器
     └── api/                         # 接口层（routers/schemas/dependencies）
 ```
 

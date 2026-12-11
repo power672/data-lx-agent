@@ -1,7 +1,7 @@
 """元数据知识库同步脚本入口
 
 用法：
-    python -m app.scripts.build_meta_knowledge -c conf/meta_config.yaml
+    python -m app.scripts.build_meta_knowledge -c conf/meta_config_chain.yaml
 
 流程：
     1. 解析 -c/--conf 参数获取配置文件路径
@@ -76,7 +76,7 @@ def main():
         "-c",
         "--conf",
         required=True,
-        help="meta_config.yaml 配置文件路径，如 conf/meta_config.yaml",
+        help="配置文件路径，当前应为 conf/meta_config_chain.yaml",
     )
     args = parser.parse_args()
 

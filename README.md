@@ -96,10 +96,11 @@ data-lx-agent/
 
 ## 文档入口
 
-1. 先读 [`AGENTS.md`](AGENTS.md) —— 交接说明、5 条铁律、禁止清单
+1. 先读 [`AGENTS.md`](AGENTS.md) —— 交接说明、八条铁律、禁止清单
 2. 再读 [`openspec/project.md`](openspec/project.md) —— 项目边界
 3. 然后 [`openspec/specs/`](openspec/specs/) —— 基线契约
-4. 想看某个功能为什么这么做：`openspec/changes/archive/` 里每个变更都有 `verification.md`
+4. 想看某个功能为什么这么做：`openspec/changes/archive/` 下的 `proposal.md` 与 `design.md`
+（重要变更另有 `verification.md`）
 
 ## 开发约定
 
@@ -109,13 +110,27 @@ data-lx-agent/
 propose（写变更）→ 人工 review → apply（实现 + 验收）→ verify → archive
 ```
 
-五条不可违反的铁律：
+八条不可违反的铁律（完整定义见 [`AGENTS.md`](AGENTS.md)）：
 
-1. **A1** 生成的 SQL 只允许 `SELECT`，DML/DDL 必须被拦截
-2. **A3** dw 库用只读账号 + 应用层白名单，双层防御
-3. **E2** SSE 四字段 `stage / sql / result / error` 不可改名
-4. **E4** 多轮记忆以 `thread_id` 区分，历史最多 5 轮
-5. **K1** 知识库构建幂等（清空重建，重复执行不产生重复数据）
+| # | 铁律 | 一句话 |
+|---|---|---|
+| A1 | SQL 只读 | 只允许 `SELECT`，DML/DDL 一律拦截 |
+| A2 | 必须校验 | 经 `validate_sql` 才可执行，不可跳过 |
+| A3 | 双层防御 | dw 用只读账号 + 应用层白名单 |
+| P1 | 辖域强制 | 查询必须注入组织谓词，失败即拒绝 |
+| P2 | 口径唯一 | 指标只取自 `metric_info` 且 `enabled=true` |
+| E2 | SSE 分级 | `stage/sql/result/error` 不可改名 |
+| E4 | 多轮隔离 | 按 `thread_id` 区分，历史 ≤ 5 轮 |
+| K1 | 构建幂等 | 知识库清空重建，重复执行无副作用 |
+
+质量守护（每次改动前跑）：
+
+```bash
+cd data-lx-agent
+uv run python scripts/check_contracts.py            # 6 条契约探针
+uv run python scripts/check_contracts.py --self-test # 探针自检（证明探针仍有效）
+uv run python -m pytest tests/ -q                    # 守卫单测
+```
 
 ## 评测
 

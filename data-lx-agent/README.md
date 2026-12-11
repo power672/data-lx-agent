@@ -20,16 +20,21 @@ data-lx-agent/
 ├── prompts/             # 智能体提示词
 ├── logs/                # 日志目录
 ├── mysql/init/          # MySQL 初始化脚本（meta/dw 双库）
-└── app/
-    ├── conf/            # 配置结构定义（OmegaConf）
-    ├── core/            # 基础设施（config/log/context）
-    ├── clients/         # 客户端管理器（mysql/qdrant/es/embedding）
-    ├── models/          # 业务实体类
-    ├── repositories/    # 数据访问层
-    ├── services/        # 业务逻辑层
-    ├── scripts/         # 脚本入口
-    ├── agent/           # 智能体（LangGraph）
-    └── api/             # 接口层（FastAPI）
+├── app/
+│   ├── conf/            # 配置结构定义（OmegaConf）
+│   ├── core/            # 基础设施（config/log/context）
+│   ├── clients/         # 客户端管理器（mysql/qdrant/es/embedding）
+│   ├── models/          # 业务实体类
+│   ├── repositories/    # 数据访问层
+│   ├── services/        # 业务逻辑层
+│   ├── scripts/         # 脚本入口
+│   ├── agent/           # 智能体（LangGraph）
+│   └── api/             # 接口层（FastAPI）
+├── eval/                # 评测用例与结果（当前基线 cases_chain.yaml）
+├── frontend/            # React + Echarts 前端
+├── scripts/             # 校验与工具脚本（契约探针、manifest 校验、冒烟）
+├── tests/               # 守卫单测（pytest）
+└── data/                # 本地数据目录（不入库）
 ```
 
 ## 启动前准备
