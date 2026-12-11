@@ -42,6 +42,7 @@ propose（写变更）→ 人工 review → apply（逐任务实现 + 验收）�
 cd data-lx-agent
 uv run python -m pytest tests/ -q                                       # 守卫单测（14 条）
 uv run python scripts/check_contracts.py                                # 契约探针（6 条）
+uv run python scripts/check_contracts.py --self-test                   # 探针自检（4 条）
 uv run python app/scripts/check_graph_manifest.py                       # 节点契约一致
 # 评测（当前基线：13 条）
 uv run --env-file .env python eval/run_eval.py --file eval/cases_chain.yaml

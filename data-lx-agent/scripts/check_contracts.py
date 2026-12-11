@@ -15,6 +15,8 @@ import asyncio
 import re
 import subprocess
 import sys
+import tempfile
+import unicodedata
 from pathlib import Path
 
 import requests
@@ -248,6 +250,10 @@ def probe_doc_facts(root: Path | None = None) -> tuple[bool, int, list[str]]:
         ("AGENTS.md", "探针条数", r"check_contracts\.py[ \t]*([0-9一二三四五六七八九十]+)[ \t]*条", n_probes),
         ("README.md", "节点数", r"LangGraph（(\d+) 节点）", n_nodes),
         ("README.md", "护栏用例数", r"(\d+) 条护栏用例", n_cases),
+        # roadmap/README 的数字都锚定到表格行或标题行，避免宽泛匹配多处命中
+        ("openspec/roadmap/README.md", "归档变更数", r"## 二、迭代时间线（(\d+) 个归档变更）", n_changes),
+        ("openspec/roadmap/README.md", "节点数", r"\| 节点 \| (\d+) 个 \|", n_nodes),
+        ("openspec/roadmap/README.md", "护栏数", r"\| 评测 \| (\d+) 条护栏 \d+/\d+ \|", n_cases),
     ]
 
     problems = []
@@ -266,7 +272,179 @@ def probe_doc_facts(root: Path | None = None) -> tuple[bool, int, list[str]]:
     return (not problems), len(checks), problems
 
 
+def _write(path: Path, content: str) -> None:
+    """写夹具文件，自动建父目录。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+
+
+def _disp_width(s: str) -> int:
+    """按终端显示宽度计字符数（中文/全角算 2）。"""
+    return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in s)
+
+
+def _pad(s: str, width: int) -> str:
+    """左侧对齐到指定显示宽度。"""
+    return s + " " * max(1, width - _disp_width(s))
+
+
+# 自检实际覆盖的探针；新增 probe_xxx 却没写自检时，覆盖率检查会红
+SELFTEST_ANCHORS = ("probe_l0", "probe_tasks", "probe_proposal", "probe_doc_facts")
+
+# 依赖真实环境（git 状态、Qdrant、MySQL），无法用临时目录造假
+SELFTEST_EXCLUDED = {"probe_gitignore", "probe_points"}
+
+
+def run_self_test() -> int:
+    """自检：给每条文件类探针注入合规与违规夹具，断言 PASS/FAIL 各就其位。
+
+    ① gitignore 依赖真实 git 状态、② 向量点数依赖 Qdrant 与 MySQL，
+    两者无法用临时目录造假，不在自检范围，仍靠人工阳性对照。
+
+    合规夹具**不可从被测数据反推**：若标题取自 L0_MAP 首键，那么改了映射键
+    夹具会跟着变，自检与探针同步漂移、永远通过。故锚点写死为真实存在的
+    sql-security / 四道防线；一旦映射被改坏，合规样本立刻 FAIL。
+    """
+    all_probes = {
+        name for name, obj in globals().items()
+        if name.startswith("probe_") and callable(obj)
+    }
+    covered = set(SELFTEST_ANCHORS)
+    uncovered = sorted(all_probes - covered - SELFTEST_EXCLUDED)
+
+    if uncovered:
+        print("[self-test] 覆盖率检查 ... FAIL")
+        print(f"       - 以下探针未纳入自检也未声明排除：{'、'.join(uncovered)}")
+        print("[check_contracts] SELF-TEST FAIL")
+        return 1
+
+    anchor_cap, anchor_title = "sql-security", "四道防线"
+
+    results: list[tuple[str, bool, str]] = []
+
+    def _check(name: str, fn, good_root: Path, bad_root: Path) -> None:
+        try:
+            good_ok = fn(good_root)[0]
+        except Exception as e:  # noqa: BLE001
+            results.append((name, False, f"合规样本抛异常：{type(e).__name__}: {e}"))
+            return
+        try:
+            bad_ok = fn(bad_root)[0]
+        except Exception as e:  # noqa: BLE001
+            results.append((name, False, f"违规样本抛异常：{type(e).__name__}: {e}"))
+            return
+
+        if good_ok and not bad_ok:
+            results.append((name, True, "合规=PASS 违规=FAIL"))
+        elif not good_ok and not bad_ok:
+            results.append((name, False, "合规样本没 PASS（夹具或探针失效）"))
+        elif good_ok and bad_ok:
+            results.append((name, False, "违规样本没 FAIL（探针已死）"))
+        else:
+            results.append((name, False, "合规未 PASS 且违规未 FAIL（探针反转）"))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        t = Path(tmp)
+
+        # ---- ③ probe_l0 ----
+        # 探针取 root.parent/openspec/specs，故 root 是 repo，openspec 与它同级
+        ok_l0 = t / "l0_ok"
+        _write(
+            ok_l0 / "openspec" / "specs" / anchor_cap / "spec.md",
+            f"### Requirement: {anchor_title} [L0]\n",
+        )
+        (ok_l0 / "repo").mkdir(parents=True, exist_ok=True)
+        bad_l0 = t / "l0_bad"
+        _write(
+            bad_l0 / "openspec" / "specs" / anchor_cap / "spec.md",
+            "### Requirement: 自检未知条款 [L0]\n",
+        )
+        (bad_l0 / "repo").mkdir(parents=True, exist_ok=True)
+        _check("③ L0 条款映射", probe_l0, ok_l0 / "repo", bad_l0 / "repo")
+
+        # ---- ④ probe_tasks ----
+        ok_tasks = t / "tasks_ok" / "openspec" / "changes" / "foo" / "tasks.md"
+        _write(ok_tasks, "# Tasks\n\n- [x] 已完成\n")
+        bad_tasks = t / "tasks_bad" / "openspec" / "changes" / "foo" / "tasks.md"
+        _write(bad_tasks, "# Tasks\n\n- [ ] 未完成\n")
+        (t / "tasks_ok" / "repo").mkdir(parents=True, exist_ok=True)
+        (t / "tasks_bad" / "repo").mkdir(parents=True, exist_ok=True)
+        _check(
+            "④ tasks 完成度",
+            probe_tasks,
+            t / "tasks_ok" / "repo",
+            t / "tasks_bad" / "repo",
+        )
+
+        # ---- ⑤ probe_proposal ----
+        ok_prop = t / "prop_ok" / "openspec" / "changes" / "foo" / "proposal.md"
+        _write(ok_prop, "# Proposal\n\n## Why\n\n理由。\n\n## What Changes\n\n改动。\n")
+        bad_prop = t / "prop_bad" / "openspec" / "changes" / "foo" / "proposal.md"
+        _write(bad_prop, "# Proposal\n\n## What Changes\n\n改动。\n")
+        (t / "prop_ok" / "repo").mkdir(parents=True, exist_ok=True)
+        (t / "prop_bad" / "repo").mkdir(parents=True, exist_ok=True)
+        _check(
+            "⑤ proposal 格式",
+            probe_proposal,
+            t / "prop_ok" / "repo",
+            t / "prop_bad" / "repo",
+        )
+
+        # ---- ⑥ probe_doc_facts ----
+        def _build_doc_tree(base: Path, agents_nodes: str) -> Path:
+            """真值目录是 base/repo（app/ eval/ 在此），文档与 openspec 在 base。
+
+            与真实布局一致：ROOT=data-lx-agent（app、eval），
+            REPO=ROOT.parent（AGENTS.md、README.md、openspec/）。
+            """
+            repo = base / "repo"
+            _write(repo / "app" / "agent" / "graph.py", "a.add_node('x')\nb.add_node('y')\n")
+            _write(repo / "eval" / "cases_chain.yaml", "- id: A\n- id: B\n- id: C\n")
+            _write(base / "openspec" / "specs" / "cap" / "spec.md", "### Requirement: x [L0]\n")
+            (base / "openspec" / "changes" / "archive").mkdir(parents=True, exist_ok=True)
+            _write(
+                base / "AGENTS.md",
+                f"{agents_nodes} 个节点\n3 条护栏\n1 份基线\n0 个变更\n"
+                f"scripts/check_contracts.py {_count_probes()} 条\n",
+            )
+            _write(base / "README.md", "LangGraph（2 节点）\n3 条护栏用例\n")
+            _write(
+                base / "openspec" / "roadmap" / "README.md",
+                "## 二、迭代时间线（0 个归档变更）\n"
+                "| 节点 | 2 个 |\n"
+                "| 评测 | 3 条护栏 3/3 |\n",
+            )
+            return repo
+
+        good_repo = _build_doc_tree(t / "doc_ok", "2")
+        bad_repo = _build_doc_tree(t / "doc_bad", "3")
+        _check("⑥ 文档数字一致", probe_doc_facts, good_repo, bad_repo)
+
+    failed = False
+    for name, ok, detail in results:
+        if ok:
+            print(f"[self-test] {_pad(name, 30)} {detail}  OK")
+        else:
+            failed = True
+            print(f"[self-test] {_pad(name, 30)} MISMATCH（{detail}）")
+
+    print("（① gitignore 与 ② 向量点数依赖真实环境，不在自检范围，仍靠人工阳性对照）")
+    print(
+        f"[self-test] 覆盖率检查  已覆盖 {len(covered & all_probes)} 条"
+        f" / 排除 {len(SELFTEST_EXCLUDED & all_probes)} 条"
+        f" / 未覆盖 {len(uncovered)} 条  OK"
+    )
+    print(
+        "[check_contracts] SELF-TEST "
+        + ("FAIL" if failed else "PASS")
+    )
+    return 1 if failed else 0
+
+
 def main() -> int:
+    if "--self-test" in sys.argv:
+        return run_self_test()
+
     failed = False
 
     # 探针①
@@ -354,7 +532,7 @@ def main() -> int:
             print("[6/6] 文档数字一致        ... FAIL")
             for item in problems:
                 print(f"       - {item}")
-        print("       （仅校验上述七组数字；文档的文字描述不在校验范围，仍靠人工）")
+        print("       （仅校验上述十组数字；文档的文字描述不在校验范围，仍靠人工）")
     except Exception as e:  # noqa: BLE001
         failed = True
         print("[6/6] 文档数字一致        ... FAIL")
