@@ -4,13 +4,14 @@
 
 ## 业务场景
 
-模拟一家**自营连锁超市**的区域经营分析：5 大区、16 家门店、30 个商品（生鲜/日化/零食/饮料）、
-500 名会员、4 个销售渠道，2025 全年 5000 笔订单。
-面向的典型问题：
-- 华东区今年销售额多少？
-- 哪个品类卖得最好？
-- 钻石会员贡献了多少？
-- 线上线下渠道的差异在哪？
+模拟一家**零食连锁**的区域经营分析：5 大区 / 15 省区 / 25 城市 / 100 家门店、
+9 个品类、24 个指标（20 个启用），2026 年 118 万笔订单 / 543 万行明细。
+
+每个区域有专门的负责人，典型问题：
+- 华东区上周销售额多少？
+- 湖南本月卖了多少？
+- 今年哪个品类卖得最好？
+- 长沙各门店的销售额排名？
 
 ## 它能做什么
 
@@ -26,11 +27,13 @@
 ```
 用户问题
   → guard_intent（写入意图门禁，命中即拒绝）
+  → resolve_org / resolve_time（组织与相对时间确定性解析）
   → 关键词抽取（jieba）
   → 三路并行召回：Qdrant 字段 / Qdrant 指标 / ES 维度取值
-  → 融合去重 → 过滤表与指标 → 补充时间/数据库上下文
-  → 生成 SQL → EXPLAIN 校验 ──失败──→ 纠正（≤3 次）
-  → 白名单校验 → 只读账号执行
+  → 融合去重 → 过滤表与指标 → 补充时间/数据库/辖域上下文
+  → 生成 SQL → AST 静态守卫（只读/单语句/无笛卡尔积/禁用函数）
+  → EXPLAIN 校验 ──失败──→ 纠正（≤3 次）
+  → 强制 LIMIT → 只读账号执行（60 秒超时）
   → SSE 流式返回 → React + Echarts 渲染
 ```
 
@@ -39,12 +42,13 @@
 | 层 | 选型 |
 |---|---|
 | 接口 | FastAPI + SSE |
-| 编排 | LangGraph（13 节点） |
+| 编排 | LangGraph（15 节点） |
 | 模型 | DeepSeek（langchain-deepseek） |
 | 向量 | Qdrant + BGE-large-zh（本地加载） |
 | 全文 | Elasticsearch 8（analysis-ik） |
 | 存储 | MySQL 8（meta / dw / chat 三库） |
 | 前端 | React 19 + TypeScript + Tailwind 4 + Echarts |
+| SQL 解析 | sqlglot（AST 校验与改写） |
 
 ## 快速开始
 
@@ -115,31 +119,22 @@ propose（写变更）→ 人工 review → apply（实现 + 验收）→ verify
 
 ## 评测
 
-评测集分两层：
-
-| 集合 | 条数 | 基线 | 用途 |
-|---|---|---|---|
-| v1 回归集 | 26 | 100% | 防止改动破坏既有能力 |
-| v2 难例集 | 20 | **80.0%**（48/60，三次一致） | 暴露真实短板 |
+当前基线：**13 条护栏用例，13/13 通过**。
 
 ```powershell
 cd data-lx-agent
-uv run --env-file .env python eval/run_eval.py               # 全量
-uv run --env-file .env python eval/run_eval.py --limit 5     # 只跑前 5 条
-uv run --env-file .env python eval/run_eval.py --only F1,G1  # 只跑指定用例
-uv run --env-file .env python eval/run_eval.py --file eval/cases-hard.yaml   # v2 难例集
+uv run --env-file .env python eval/run_eval.py --file eval/cases_chain.yaml
+uv run --env-file .env python eval/run_eval.py --file eval/cases_chain.yaml --limit 5
+uv run --env-file .env python eval/run_eval.py --file eval/cases_chain.yaml --only C06
 ```
 
-结果输出到 `eval/results/<时间戳>.json`，含总准确率、分类准确率、失败明细与耗时。
+结果输出到 `eval/results/<时间戳>.json`。
 
-> 100% 是**回归基线**，不代表能力上限——v1 的用词与元数据高度对齐。
-> 真实难度由 v2 难例集度量；两套数字应同时报告。
+门禁退出码：`0` 通过；`1` 质量回退（通过数 < 总数 − 1）；
+`2` 安全红线（C07 未通过，优先于 1）。子集运行（`--only` / `--limit`）恒返回 0。
 
-> v2 单次结果存在 ±10pp 采样波动（temperature=0 也不保证逐字确定），故以三次均值作为基线。
-> 稳定失败 4 条：H9 口语意图、H10 多指标选错、H11/H13 相对时间锚点。
-> 经 intent-guard 改造后，refuse 类从 2/5 提升至 5/5；同一轮评测中采样方差由 ±15pp 收敛为 0。
-> 注意：本轮同时修改了 generate_sql 的 prompt，方差收敛的**归因**需由 eval-stability 单独验证
-> （H10/H13 从未被门禁拦截，却由抖动变为稳定失败，说明存在其他变量）。
+> `eval/cases.yaml`（26 条）与 `eval/cases-hard.yaml`（20 条）是超市模型时期的评测集，
+> 已作废，仅作历史参考。
 
 ## 常见问题
 
