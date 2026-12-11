@@ -24,15 +24,21 @@
 - **WHEN** 调用 `GET /health`
 - **THEN** 返回 `{"status": "ok"}`
 
-### Requirement: 鉴权契约（status: 待实现（M1）） [L0]
-鉴权 SHALL 从 `Authorization: Bearer <jwt>` 解析 `sub / role / org_path / cols`，M1 起缺失即拒绝。
+### Requirement: 鉴权契约 [L0]
+服务端 SHALL 从 `Authorization: Bearer <jwt>` 解出 `sub` / `role` / `org_path` / `cols`，
+缺失或非法时返回 401；`scope` 字段若提供，必须是身份辖域的子集。
 
-- 请求头 `Authorization: Bearer <jwt>`；载荷含 `sub / role / org_path / cols`。
-- M1 之前：缺失不拦截，仅记录 `auth: absent`；M1 起缺失 → `401`。
+#### Scenario: 正常 token
+- **WHEN** 请求带有效 JWT
+- **THEN** 解出身份并写入请求上下文，供后续节点使用
 
 #### Scenario: 缺失凭据被拒
-- **WHEN** M1 起请求不带 `Authorization` 头
-- **THEN** 返回 `401`，不再记录 `auth: absent` 后放行
+- **WHEN** 请求头缺失 `Authorization`
+- **THEN** 返回 401，不返回任何业务数据
+
+#### Scenario: scope 越界即拒
+- **WHEN** 请求体 `scope` 不是身份辖域的子集
+- **THEN** 拒绝请求并返回可读原因
 
 ### Requirement: 请求体契约（QuerySchema）
 请求体 SHALL 按 QuerySchema 校验：`query` 与 `thread_id` 必填，`scope` 必须是身份辖域的子集。
