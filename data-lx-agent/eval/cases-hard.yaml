@@ -1,3 +1,4 @@
+# ⚠️ 已作废（2026-12-11）：超市模型时期难例集，20 条。当前基线见 cases_chain.yaml。
 - id: H1
   category: colloquial
   judge: one_of

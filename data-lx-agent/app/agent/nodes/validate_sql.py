@@ -3,6 +3,9 @@
 用 EXPLAIN 预演 SQL，校验语法/对象/权限合法性（约束 L3）。
 成功 error=None，失败 error=str(e)，不抛出异常（交由条件分支路由）。
 
+静态守卫（AST）在执行 EXPLAIN 之前先跑，顺序：
+单语句 → 只读 → 无笛卡尔积 → 补 LIMIT；任一失败即 error，不抛异常。
+
 兜底：generate_sql 按 prompt 规则输出 REFUSE 时，直接转成写意图拦截
 （blocked_reason=write_intent），不再进 correct_sql 重试。
 """
@@ -11,8 +14,19 @@ from langgraph.runtime import Runtime
 
 from app.agent.context import DataAgentContext
 from app.agent.nodes.guard_intent import REFUSE_MESSAGE
+from app.agent.sql_guard import (
+    GuardError,
+    assert_no_cartesian,
+    assert_no_dangerous_functions,
+    assert_readonly,
+    assert_single_statement,
+    ensure_limit,
+    parse_sql,
+)
 from app.agent.state import DataAgentState
 from app.core.log import logger
+
+LIMIT_CAP = 1000
 
 
 async def validate_sql(state: DataAgentState, runtime: Runtime[DataAgentContext]):
@@ -32,10 +46,27 @@ async def validate_sql(state: DataAgentState, runtime: Runtime[DataAgentContext]
 
     dw_mysql_repository = runtime.context["dw_mysql_repository"]
 
+    # 静态守卫：AST 结构校验 + 补 LIMIT（fail-closed）
     try:
-        await dw_mysql_repository.validate_sql(sql)
-        logger.info("SQL 验证正确：{}", sql)
-        return {"error": None}
+        ast = parse_sql(sql)
+        assert_single_statement(sql)
+        assert_readonly(ast)
+        assert_no_dangerous_functions(ast)
+        assert_no_cartesian(ast)
+        new_ast = ensure_limit(ast, LIMIT_CAP)
+        new_sql = sql if new_ast is ast else new_ast.sql(dialect="mysql")
+    except GuardError as e:
+        logger.info("SQL 静态守卫拦截：{}，原因：{}", sql, str(e))
+        return {"error": str(e)}
+
+    if new_ast is not ast:
+        writer({"stage": f"已追加 LIMIT {LIMIT_CAP}"})
+        logger.info("明细查询补 LIMIT {}：{}", LIMIT_CAP, new_sql)
+
+    try:
+        await dw_mysql_repository.validate_sql(new_sql)
+        logger.info("SQL 验证正确：{}", new_sql)
+        return {"error": None, "sql": new_sql}
     except Exception as e:
-        logger.info("SQL 验证失败：{}，错误：{}", sql, str(e))
+        logger.info("SQL 验证失败：{}，错误：{}", new_sql, str(e))
         return {"error": str(e)}

@@ -16,9 +16,17 @@ from app.core.log import logger
 _TYPE_PATTERN = re.compile(r"^(\w+(?:\([^)]*\))?)")
 
 
+# 单条查询的服务端超时（毫秒）。MySQL 8 的 max_execution_time 只对 SELECT 生效，
+# 超限时服务端主动中止并抛 3024 (ER_QUERY_TIMEOUT)，不会留下仍在跑的查询。
+# 60 秒依据：合法业务查询实测 24~30 秒（C02 品类占比），30 秒会误杀；
+# 超时的职责是兜底失控查询，不是卡性能。
+STATEMENT_TIMEOUT_MS = 60_000
+
+
 class DWMysqlRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
+        self._timeout_set = False
 
     @staticmethod
     def _simplify_type(raw_type: str) -> str:
@@ -63,6 +71,24 @@ class DWMysqlRepository:
         dialect = self.session.bind.dialect.name
         return {"version": str(version), "dialect": dialect}
 
+    async def _ensure_statement_timeout(self) -> None:
+        """为当前连接设置服务端查询超时（每个会话设一次）。
+
+        选型说明（方案 a，非 asyncio.wait_for）：
+        - max_execution_time 由服务端执行，超时后 MySQL 主动中止语句并抛 3024，
+          连接可继续复用；asyncio.wait_for 只是客户端放弃等待，服务端查询仍在跑，
+          会持续占用连接与 IO，反而放大雪崩风险。
+        - 该变量只作用于 SELECT，与本项目「只读」约束一致。
+        - 已知特例：SELECT SLEEP(n) 被中断时不抛错，而是返回 1；
+          这是 SLEEP 的实现细节，真实慢查询会正常抛 3024（已实测）。
+        """
+        if self._timeout_set:
+            return
+        await self.session.execute(
+            text(f"SET SESSION max_execution_time = {STATEMENT_TIMEOUT_MS}")
+        )
+        self._timeout_set = True
+
     async def validate_sql(self, sql: str):
         """用 EXPLAIN 预演 SQL，校验语法/对象/权限合法性。
 
@@ -73,6 +99,11 @@ class DWMysqlRepository:
         result.fetchall()
 
     async def execute_sql(self, sql: str) -> list[dict]:
-        """执行只读 SQL，返回 list[dict] 形式的结果集。"""
+        """执行只读 SQL，返回 list[dict] 形式的结果集。
+
+        执行前确保会话已设置 max_execution_time，超限时抛出 OperationalError(3024)，
+        由 QueryService 兜底转成 error 事件（不返回 HTTP 500）。
+        """
+        await self._ensure_statement_timeout()
         result = await self.session.execute(text(sql))
         return [dict(row) for row in result.mappings().fetchall()]

@@ -35,15 +35,20 @@ propose（写变更）→ 人工 review → apply（逐任务实现 + 验收）�
 - 直接改 `openspec/specs/` 基线（必须走变更）
 - 手改 `archive/` 下的历史文档
 - ❌ 修改任何 password 字段，或按掩码值"修正"配置（密码由外部密钥工具掩码，你看到的值可能是替身；需要变更时停下告知人）
+- 在 PowerShell 中用 `> nul` 丢弃输出（会报 "不是文件的设备" 错误，命令实际未执行完；必须用 `> $null`）
 
 ## 验证命令
+```powershell
 cd data-lx-agent
-uv run python -c "from app.conf.app_config import app_config; print(app_config.db_dw)"
-uv run python test_agent_mock.py
-uv run --env-file .env python test_agent_e2e.py
-uv run --env-file .env python eval/run_eval.py                          # v1 回归集（26 条）
-uv run --env-file .env python eval/run_eval.py --file eval/cases-hard.yaml  # v2 难例集（20 条）
-cd frontend; npm run dev    # 或 npm run build
+uv run python -m pytest tests/ -q                                       # 守卫单测（14 条）
+uv run python scripts/check_contracts.py                                # 契约探针（6 条）
+uv run python app/scripts/check_graph_manifest.py                       # 节点契约一致
+# 评测（当前基线：13 条）
+uv run --env-file .env python eval/run_eval.py --file eval/cases_chain.yaml
+# 冒烟
+uv run --env-file .env python scripts/smoke_query.py
+cd frontend; npm run build
+```
 
 ## 目录速查
 openspec/            规格（project.md / config.yaml / specs / changes）
@@ -52,9 +57,14 @@ data-lx-agent/conf/  app_config.yaml（含 env 引用）/ meta_config.yaml
 data-lx-agent/frontend/  React + Echarts
 
 ## 当前状态
-- 已完成：第 5/6/7 章 + 三个升级 + harden-closeout + persist-conversations + init-version-control + add-readme + retail-rebrand + result-polish + eval-baseline + eval-hard-set + intent-guard（均已归档）
-- 节点集合以 `app/agent/graph.py` 的 `add_node` 为准（当前 13 个，入口 guard_intent）；B1 后以 `graph-manifest.yaml` 为准
-- 业务设定：自营连锁超市区域经营（5 大区 / 16 门店 / 30 商品 / 500 会员 / 5000 订单 / 6 指标）
-- 评测：v1 回归集 26 条 100%（回归护栏）；v2 难例集 20 条 80.0%（48/60，三次一致）
-- 会话数据存 MySQL `chat` 库；前端 thread_id 存 localStorage
-- 下一步：semantic-slots（H9/H10 口径与指标选择）→ time-anchor（H11/H13 相对时间）→ eval-stability
+- **业务设定**：零食连锁（5 大区 / 15 省区 / 25 城市 / 100 门店 / 9 品类 / 24 指标，20 启用）
+- **数据**：14 张链式表；L0 数据 118 万单 / 543 万行
+- **应用层**：15 个节点（含 resolve_org / resolve_time），以 add_node 与 graph-manifest.yaml 为准
+- **评测**：13 条护栏 13/13；门禁退出码 0=通过 1=质量回退 2=安全红线
+- **规范**：9 份基线（Requirement/Scenario 结构），openspec validate --specs 9 passed
+- **探针**：scripts/check_contracts.py 六条
+- **已归档**：24 个变更，最近为 baseline-consistency、openspec-compliance
+- **进行中**：sql-static-guard（M1a：AST 守卫 / LIMIT / 笛卡尔积 / 超时）
+- **下一步**：M1b（鉴权 + 行级辖域注入 + 会话归属）
+- **历史评测集**（已作废，勿作基线）：cases.yaml 26 条 100%、cases-hard.yaml 20 条 80.0%
+—— 均为超市模型时期，当前基线只用 cases_chain.yaml

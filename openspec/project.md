@@ -85,6 +85,7 @@
 | 中文分词 | jieba 0.42.1 | 关键词提取 |
 | 配置 | OmegaConf 2.3.0 + PyYAML 6.0.3 | 配置管理 |
 | 日志 | Loguru 0.7.3 | 日志 |
+| SQL 解析 | sqlglot | AST 校验与谓词注入 |
 | 依赖/环境 | uv + Docker Compose | 包管理 + 基础服务 |
 
 ### 约束 C · 数据架构
