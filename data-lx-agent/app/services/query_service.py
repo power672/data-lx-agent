@@ -13,6 +13,7 @@
 
 import asyncio
 import json
+import time
 
 from langchain_core.language_models import BaseChatModel
 from langchain_huggingface import HuggingFaceEmbeddings
@@ -20,6 +21,7 @@ from langchain_huggingface import HuggingFaceEmbeddings
 from app.agent.context import DataAgentContext
 from app.agent.graph import graph
 from app.agent.state import DataAgentState
+from app.core.audit import audit
 from app.core.auth import Identity
 from app.core.context import thread_id_ctx_var
 from app.core.log import logger
@@ -69,6 +71,7 @@ def _build_state(
         scope_paths=None,
         last_injected_hash=None,
         fatal_error=None,
+        rejected_reason=None,
         time_range=None,
         scope_hint="",
         as_of=as_of,
@@ -111,6 +114,7 @@ class QueryService:
         """
         thread_id_ctx_var.set(thread_id)
         config = {"configurable": {"thread_id": thread_id}}
+        started_at = time.perf_counter()
 
         # 捞取历史对话（从 chat 库读最近 N 轮），累积为 chat_history
         chat_history = await self._load_chat_history(thread_id)
@@ -160,7 +164,8 @@ class QueryService:
             logger.error("智能体查询异常：{}", str(e))
             error_text = str(e)
             yield _sse_data({"error": error_text})
-            # 异常结束：同样落库（约束 S2：失败轮次也落库）
+            # 异常结束：先审计，再落库（约束 S2：失败轮次也落库）
+            await self._audit_turn(config, identity, started_at, error_text)
             await self._persist_turn(
                 thread_id, query, sql_text, result_rows, error_text
             )
@@ -174,10 +179,37 @@ class QueryService:
                 error_text = fatal
                 yield _sse_data({"error": fatal})
 
+            # 审计（在 SSE 收尾之后、落库之前）
+            await self._audit_turn(config, identity, started_at, error_text)
+
             # 流关闭后落库（约束 S2）
             await self._persist_turn(
                 thread_id, query, sql_text, result_rows, error_text
             )
+
+    async def _audit_turn(self, config, identity, started_at, error_text) -> None:
+        """按最终 state 记一条审计（M1b-1，tasks 4.1）。
+
+        审计是旁路：读 state 失败或任何异常都不影响查询与落库。
+        """
+        try:
+            final_state = await graph.aget_state(config)
+            values = (final_state.values or {}) if final_state else {}
+        except Exception as e:  # noqa: BLE001
+            logger.warning("审计读取最终状态失败（已忽略）：{}", e)
+            return
+
+        ident = values.get("identity") or identity
+        fatal = values.get("fatal_error")
+        audit(
+            user_id=str(ident["user_id"]) if ident else "<anonymous>",
+            role=str(ident["role"]) if ident else "<none>",
+            store_count=len(values.get("store_ids") or []),
+            sql=values.get("sql"),
+            outcome="rejected" if (fatal or error_text) else "ok",
+            rejected_reason=values.get("rejected_reason") if fatal else None,
+            duration_ms=int((time.perf_counter() - started_at) * 1000),
+        )
 
     async def _load_chat_history(self, thread_id: str) -> list[dict]:
         """从 chat 库读取最近 _MAX_HISTORY 轮历史（query + sql），累积为 chat_history。

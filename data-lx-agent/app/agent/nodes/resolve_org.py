@@ -90,7 +90,10 @@ async def resolve_org(state: DataAgentState, runtime: Runtime[DataAgentContext])
                 )
                 writer({"stage": "拒绝越权问询"})
                 writer({"error": SCOPE_DENY_MESSAGE})
-                return {"fatal_error": SCOPE_DENY_MESSAGE}
+                return {
+                    "fatal_error": SCOPE_DENY_MESSAGE,
+                    "rejected_reason": "scope_disjoint",
+                }
 
     logger.info(
         "识别组织范围：{}（{}，level {}，prefix {}）",

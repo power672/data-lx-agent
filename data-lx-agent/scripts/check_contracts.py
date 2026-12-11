@@ -35,9 +35,9 @@ REPO = ROOT.parent
 L0_MAP = {
     "sql-security#四道防线": "eval C07 + 单测",
     "sse-protocol#核心字段": "eval 全量 + 前端解析",
-    "query-api#鉴权契约": "待实现（M1）",
+    "query-api#鉴权契约": "单测 test_auth(7) + 越权用例 C14/C15/C16",
     "conversation-storage#归属契约": "待实现（M1）",
-    "org-scope-auth#行级": "待实现（M1）",
+    "org-scope-auth#行级": "13 条护栏 + 越权 C14/C16 + 注入后 EXPLAIN",
     "retrieval-contract#三路缺一不可": "eval C04 + 停 ES 人工验证（L2）",
     "metric-governance#唯一来源": "check_meta_yaml（停用指标不入向量库）",
     "metric-governance#口径变更流程": "版本递增 + 变更评审（L2）",

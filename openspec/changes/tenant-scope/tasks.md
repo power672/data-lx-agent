@@ -26,8 +26,8 @@
 
 ## 4. 审计与可观测
 
-- [ ] 4.1 审计写入（user_id / role / store_count / sql_hash / duration / rejected_reason）
-- [ ] 4.2 四类拒绝原因
+- [x] 4.1 审计写入（user_id / role / store_count / sql_hash / duration / rejected_reason）
+- [x] 4.2 四类拒绝原因
 
 ## 5. 评测支持（最小集）
 
@@ -45,18 +45,18 @@
 
 ## 6. 工具与文档
 
-- [ ] 6.1 `scripts/mint_token.py --role --org`
-- [ ] 6.2 更新 `AGENTS.md` 验证命令与当前状态
-- [ ] 6.3 同步 `11` 与 `README`
-- [ ] 6.4 更新 `check_contracts.py` 探针③ 映射表两条：
+- [x] 6.1 `scripts/mint_token.py --role --org`
+- [x] 6.2 更新 `AGENTS.md` 验证命令与当前状态
+- [x] 6.3 同步 `11` 与 `README`
+- [x] 6.4 更新 `check_contracts.py` 探针③ 映射表两条：
       `query-api#鉴权契约` → `"单测 test_auth + 越权用例 C14–C16"`
       `org-scope-auth#行级` → `"13 条护栏 + 越权 C14–C16 + 注入后 EXPLAIN"`
-- [ ] 6.5 跑 `--self-test` 确认探针自检仍 PASS
+- [x] 6.5 跑 `--self-test` 确认探针自检仍 PASS
 
 ## 7. 验收
 
-- [ ] 7.1 proposal 的 9 条验收逐条跑通（原 10 条减去 JWT 单测那条）
-- [ ] 7.2 探针③ 映射表两条已更新，且 `--self-test` PASS
+- [x] 7.1 proposal 的 9 条验收逐条跑通（原 10 条减去 JWT 单测那条）
+- [x] 7.2 探针③ 映射表两条已更新，且 `--self-test` PASS
 
 ## 移交 M1b-1.5（eval-personas）
 

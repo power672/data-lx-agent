@@ -89,6 +89,8 @@ class DataAgentState(TypedDict):
     scope_paths: Optional[list[str]]            # 辖域原始 org_paths（resolve_scope 结果，M1b-1）
     last_injected_hash: Optional[str]           # 上一次注入结果的 sha1（inject_scope 幂等用，M1b-1）
     fatal_error: Optional[str]                  # 致命错误：鉴权/辖域/注入失败，不可重试、不可清除
+    rejected_reason: Optional[str]              # 拒绝原因分类（审计用）：no_token / invalid_token /
+                                                # scope_resolve_failed / inject_failed / scope_disjoint
 
 
 def format_chat_history(chat_history: list[dict]) -> str:

@@ -88,7 +88,7 @@ async def inject_scope(state: DataAgentState, runtime: Runtime[DataAgentContext]
 
     if not store_ids:
         logger.warning("inject_scope：store_ids 为空，拒绝生成")
-        return {"fatal_error": "未解析辖域，拒绝生成"}
+        return {"fatal_error": "未解析辖域，拒绝生成", "rejected_reason": "inject_failed"}
 
     # 幂等：本次 SQL 已注入过则跳过
     last_hash = state.get("last_injected_hash")
@@ -102,15 +102,15 @@ async def inject_scope(state: DataAgentState, runtime: Runtime[DataAgentContext]
         ast = sqlglot.parse_one(sql, dialect=DIALECT)
     except Exception as e:  # noqa: BLE001
         logger.warning("inject_scope：解析失败 {}", e)
-        return {"fatal_error": f"注入前解析失败：{e}"}
+        return {"fatal_error": f"注入前解析失败：{e}", "rejected_reason": "inject_failed"}
 
     if ast is None:
-        return {"fatal_error": "注入前解析失败：SQL 为空"}
+        return {"fatal_error": "注入前解析失败：SQL 为空", "rejected_reason": "inject_failed"}
 
     scope_paths = state.get("scope_paths") or []
     if len(store_ids) > LITERAL_LIMIT and not scope_paths:
         logger.warning("inject_scope：门店集合超阈值但缺少 scope_paths")
-        return {"fatal_error": "辖域过大且缺少 scope_paths，拒绝注入"}
+        return {"fatal_error": "辖域过大且缺少 scope_paths，拒绝注入", "rejected_reason": "inject_failed"}
 
     # 按「所在的 SELECT」去重：同一 SELECT 内只注入一次（多张事实表 JOIN 时取首张的别名）
     target_selects: dict[int, tuple[exp.Select, str]] = {}
@@ -124,7 +124,7 @@ async def inject_scope(state: DataAgentState, runtime: Runtime[DataAgentContext]
 
     if not target_selects:
         logger.warning("inject_scope：未找到需注入的事实表，sql={}", sql)
-        return {"fatal_error": "无法定位需注入的门店维度表，拒绝执行"}
+        return {"fatal_error": "无法定位需注入的门店维度表，拒绝执行", "rejected_reason": "inject_failed"}
 
     # 逐个子句追加条件（AND 叠加，不动已有 OR）
     for select, alias in target_selects.values():

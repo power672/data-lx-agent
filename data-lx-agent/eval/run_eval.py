@@ -86,7 +86,7 @@ def _make_state(
         db_info={}, sql='', error=None, blocked_reason=None,
         retry_count=0, chat_history=[],
         org_scope=None, store_ids=None, scope_paths=None,
-        last_injected_hash=None, fatal_error=None,
+        last_injected_hash=None, fatal_error=None, rejected_reason=None,
         time_range=None, scope_hint='', as_of=as_of, identity=identity,
     )
 

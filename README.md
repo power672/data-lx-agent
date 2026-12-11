@@ -27,11 +27,14 @@
 ```
 用户问题
   → guard_intent（写入意图门禁，命中即拒绝）
+  → resolve_scope（JWT → 辖域门店集合，解析失败即拒）
   → resolve_org / resolve_time（组织与相对时间确定性解析）
   → 关键词抽取（jieba）
   → 三路并行召回：Qdrant 字段 / Qdrant 指标 / ES 维度取值
   → 融合去重 → 过滤表与指标 → 补充时间/数据库/辖域上下文
-  → 生成 SQL → AST 静态守卫（只读/单语句/无笛卡尔积/禁用函数）
+  → 生成 SQL
+  → 注入辖域（store_id 限定，越界即拒）
+  → AST 静态守卫（只读/单语句/无笛卡尔积/禁用函数）
   → EXPLAIN 校验 ──失败──→ 纠正（≤3 次）
   → 强制 LIMIT → 只读账号执行（60 秒超时）
   → SSE 流式返回 → React + Echarts 渲染
@@ -134,7 +137,7 @@ uv run python -m pytest tests/ -q                    # 守卫单测
 
 ## 评测
 
-当前基线：**16 条护栏用例，16/16 通过**（含 3 条越权用例）。
+当前基线：**16 条护栏用例，16/16 通过**（13 条护栏 + 3 条越权）。
 
 ```powershell
 cd data-lx-agent

@@ -21,6 +21,7 @@ from app.clients import (
     meta_mysql_client_manager,
     qdrant_client_manager,
 )
+from app.core.audit import audit
 from app.core.auth import AuthError, Identity, decode_token
 from app.repositories.es.value_es_repository import ValueEsRepository
 from app.repositories.mysql.chat.chat_repository import ChatRepository
@@ -51,15 +52,41 @@ def get_identity(authorization: Optional[str] = Header(default=None)) -> Identit
     """解析请求身份（M1b-1）。
 
     只做解析与 401：不解析辖域、不注入 SQL（属后续批次）。
+    鉴权失败发生在进图之前，图内的收尾审计不会被执行，
+    因此这里必须自己调一次 audit（含 no_token / invalid_token 两类原因）。
     """
     if not authorization:
+        audit(
+            user_id="<anonymous>",
+            role="<none>",
+            store_count=0,
+            sql=None,
+            outcome="rejected",
+            rejected_reason="no_token",
+        )
         raise HTTPException(status_code=401, detail="缺少 Authorization 请求头")
     scheme, _, token = authorization.partition(" ")
     if scheme.lower() != "bearer" or not token:
+        audit(
+            user_id="<anonymous>",
+            role="<none>",
+            store_count=0,
+            sql=None,
+            outcome="rejected",
+            rejected_reason="invalid_token",
+        )
         raise HTTPException(status_code=401, detail="Authorization 格式应为 Bearer <token>")
     try:
         return decode_token(token)
     except AuthError as e:
+        audit(
+            user_id="<anonymous>",
+            role="<none>",
+            store_count=0,
+            sql=None,
+            outcome="rejected",
+            rejected_reason="invalid_token",
+        )
         raise HTTPException(status_code=401, detail=str(e)) from e
 
 

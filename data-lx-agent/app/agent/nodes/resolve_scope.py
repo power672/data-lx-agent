@@ -32,7 +32,7 @@ async def resolve_scope(state: DataAgentState, runtime: Runtime[DataAgentContext
     identity = state.get("identity")
     if identity is None:
         logger.warning("resolve_scope：identity 为空，拒绝查询")
-        return {"fatal_error": "未经鉴权，不得查询"}
+        return {"fatal_error": "未经鉴权，不得查询", "rejected_reason": "scope_resolve_failed"}
 
     org_paths = identity["org_paths"]
     role = identity["role"]
@@ -50,11 +50,14 @@ async def resolve_scope(state: DataAgentState, runtime: Runtime[DataAgentContext
         store_ids = await dw_mysql_repository.fetch_store_ids(org_paths)
     except Exception as e:  # noqa: BLE001
         logger.exception("辖域解析异常：role={} paths={}", role, org_paths)
-        return {"fatal_error": f"辖域解析失败：{e}"}
+        return {
+            "fatal_error": f"辖域解析失败：{e}",
+            "rejected_reason": "scope_resolve_failed",
+        }
 
     if not store_ids:
         logger.warning("辖域解析为空：role={} paths={}", role, org_paths)
-        return {"fatal_error": "辖域解析为空"}
+        return {"fatal_error": "辖域解析为空", "rejected_reason": "scope_resolve_failed"}
 
     _scope_cache[cache_key] = store_ids
     logger.info("辖域解析完成：role={} paths={} stores={}", role, org_paths, len(store_ids))
