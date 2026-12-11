@@ -231,6 +231,34 @@ def _count_eval_cases() -> int:
     )
 
 
+def _count_probes() -> int:
+    """本文件里 probe_ 开头的探针函数个数。"""
+    me = Path(__file__).resolve()
+    return len(re.findall(r"^def probe_", me.read_text(encoding="utf-8"), flags=re.MULTILINE))
+
+
+_CN_DIGITS = {
+    "零": 0, "一": 1, "二": 2, "三": 3, "四": 4,
+    "五": 5, "六": 6, "七": 7, "八": 8, "九": 9,
+}
+
+
+def _to_int(token: str) -> int:
+    """把「7」或「七」这类数字写法统一成 int。"""
+    if token.isdigit():
+        return int(token)
+    if token == "十":
+        return 10
+    if token.startswith("十"):
+        return 10 + _CN_DIGITS[token[1]]
+    if token.endswith("十"):
+        return _CN_DIGITS[token[0]] * 10
+    if "十" in token:
+        tens, ones = token.split("十", 1)
+        return _CN_DIGITS[tens] * 10 + _CN_DIGITS[ones]
+    return _CN_DIGITS[token]
+
+
 def probe_doc_facts() -> tuple[bool, int, list[str]]:
     """探针⑦：AGENTS.md / README.md 的关键数字是否与真值一致。
 
@@ -241,18 +269,20 @@ def probe_doc_facts() -> tuple[bool, int, list[str]]:
     n_cases = _count_eval_cases()
     n_specs = len([p for p in SPECS_DIR.iterdir() if p.is_dir()])
     n_changes = len([p for p in ARCHIVE_DIR.iterdir() if p.is_dir()])
+    n_probes = _count_probes()
 
     checks = [
-        ("AGENTS.md", "AGENTS.md", "节点数", r"(\d+) 个节点", n_nodes),
-        ("AGENTS.md", "AGENTS.md", "护栏数", r"(\d+) 条护栏", n_cases),
-        ("AGENTS.md", "AGENTS.md", "基线数", r"(\d+) 份基线", n_specs),
-        ("AGENTS.md", "AGENTS.md", "变更数", r"(\d+) 个变更", n_changes),
-        ("README.md", "README.md", "节点数", r"LangGraph（(\d+) 节点）", n_nodes),
-        ("README.md", "README.md", "护栏用例数", r"(\d+) 条护栏用例", n_cases),
+        ("AGENTS.md", "节点数", r"(\d+) 个节点", n_nodes),
+        ("AGENTS.md", "护栏数", r"(\d+) 条护栏", n_cases),
+        ("AGENTS.md", "基线数", r"(\d+) 份基线", n_specs),
+        ("AGENTS.md", "变更数", r"(\d+) 个变更", n_changes),
+        ("AGENTS.md", "探针条数", r"check_contracts\.py[ \t]*([0-9一二三四五六七八九十]+)[ \t]*条", n_probes),
+        ("README.md", "节点数", r"LangGraph（(\d+) 节点）", n_nodes),
+        ("README.md", "护栏用例数", r"(\d+) 条护栏用例", n_cases),
     ]
 
     problems = []
-    for _doc, rel_path, label, pattern, expect in checks:
+    for rel_path, label, pattern, expect in checks:
         text = (REPO / rel_path).read_text(encoding="utf-8")
         hits = re.findall(pattern, text)
         if len(hits) != 1:
@@ -261,7 +291,7 @@ def probe_doc_facts() -> tuple[bool, int, list[str]]:
                 f"（句式被改或表述重复）"
             )
             continue
-        actual = int(hits[0])
+        actual = _to_int(hits[0])
         if actual != expect:
             problems.append(f"{rel_path} {label} 期望 {expect} 实际 {actual}")
     return (not problems), len(checks), problems
@@ -371,7 +401,7 @@ def main() -> int:
             print("[7/7] 文档数字一致        ... FAIL")
             for item in problems:
                 print(f"       - {item}")
-        print("       （仅校验上述六组数字；文档的文字描述不在校验范围，仍靠人工）")
+        print("       （仅校验上述七组数字；文档的文字描述不在校验范围，仍靠人工）")
     except Exception as e:  # noqa: BLE001
         failed = True
         print("[7/7] 文档数字一致        ... FAIL")
