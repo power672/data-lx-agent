@@ -150,10 +150,17 @@ def probe_merge_trace() -> tuple[bool, int, list[str]]:
 
     missing = []
     for change, caps in trace.items():
+        # 归档目录名带日期前缀（2026-12-11-foo），changelog 里记的是变更名（foo）。
+        # 表里已有「日期」列，名字再带一次日期没有意义，故比对前剥前缀。
+        # 报错仍打印原始目录名，便于定位。
+        name = change
+        m = re.match(r"^\d{4}-\d{2}-\d{2}-(.+)$", change)
+        if m:
+            name = m.group(1)
         for cap in sorted(caps):
             changelog = SPECS_DIR / cap / "changelog.md"
             content = changelog.read_text(encoding="utf-8") if changelog.exists() else ""
-            if change not in content:
+            if name not in content:
                 missing.append(f"{change} → {cap}")
     return (not missing), len(trace), missing
 
