@@ -65,8 +65,8 @@ data-lx-agent/frontend/  React + Echarts
 - **评测**：16 条护栏 16/16（含 3 条越权用例）；门禁退出码 0=通过 1=质量回退 2=安全红线
 - **规范**：9 份基线（Requirement/Scenario 结构），openspec validate --specs 9 passed
 - **探针**：scripts/check_contracts.py 六条
-- **已归档**：28 个变更，最近为 probe-hardening（探针自检与覆盖率断言）、retire-changelog（退役 changelog）
-- **进行中**：tenant-scope（M1b-1：鉴权 + 行级辖域注入）
+- **已归档**：29 个变更，最近为 tenant-scope（鉴权 + 行级辖域注入）、probe-hardening（探针自检）
+- **进行中**：无
 - **下一步**：M1b-2（列级裁剪 + 指标级可见性）→ M1b-3（会话归属）
 - **历史评测集**（已作废，勿作基线）：cases.yaml 26 条 100%、cases-hard.yaml 20 条 80.0%
 —— 均为超市模型时期，当前基线只用 cases_chain.yaml
