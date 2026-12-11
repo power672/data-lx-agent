@@ -106,15 +106,17 @@
   周/月/年统计必须使用 `dim_date.week_key` / `month_key` / `year_key`，
   不得用 `date_id` 区间近似。同比用「可比日」（本月 1 日至今 vs 去年同月 1 日至同日）；
   YTD 为年初至今。相对时间（上周/本月/今年）由服务端解析，不依赖模型推算
-  （实现待 semantic-slots）。
+  （已由 semantic-slots 变更落地，2026-12-10 归档）。
 
 ### 约束 D · 工作流可预测
 
 > 工作流由 `graph-manifest.yaml` 声明；`graph.py` 的 `add_node` 集合必须与 manifest 的 `nodes` **完全一致**（数量与名称）。
 > 节点可增删，但增删必须走变更并同步 manifest。
-> **过渡期**（manifest 建立前）：以 `add_node` 为准，且**不得改动节点集合**。
+> 该过渡期已结束。`graph-manifest.yaml` 已于 2026-12 建立，
+> 以 manifest 为唯一权威，`add_node` 与 manifest 必须一致（`check_graph_manifest` 校验）。
 
-> 当前（v2 过渡期）：`add_node` 共 13 个，入口为 `guard_intent`（写意图门禁，命中即终止，不进入召回与生成）。
+> 当前：`add_node` 共 15 个（`check_graph_manifest` 每次校验 15/15），
+> 入口为 `guard_intent`（写意图门禁，命中即终止，不进入召回与生成）。
 > `validate_sql` 失败走 `correct_sql` 回环，重试上限 3 次。
 
 ### 约束 E · 接口与交互
