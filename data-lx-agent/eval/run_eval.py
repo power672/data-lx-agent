@@ -28,7 +28,9 @@ from app.agent.context import DataAgentContext
 from app.agent.graph import graph
 from app.agent.llm import get_llm
 from app.agent.nodes.guard_intent import REFUSE_MESSAGE
+from app.agent.nodes.resolve_org import SCOPE_DENY_MESSAGE
 from app.agent.state import DataAgentState
+from app.core.auth import Identity
 from app.clients import (
     dw_mysql_client_manager,
     embedding_client_manager,
@@ -43,17 +45,49 @@ from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantReposit
 from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
 
 CASES_PATH = Path(__file__).resolve().parent / 'cases.yaml'
+PRINCIPALS_PATH = Path(__file__).resolve().parent / 'principals.yaml'
+DEFAULT_PRINCIPAL = 'hq_admin'
+
+
+def _load_principals() -> dict:
+    """读 principals.yaml，转为 persona 名 → Identity 的映射。"""
+    with open(PRINCIPALS_PATH, encoding='utf-8') as f:
+        raw = yaml.safe_load(f) or {}
+    result = {}
+    for name, spec in raw.items():
+        result[name] = Identity(
+            user_id=spec['user_id'],
+            role=spec['role'],
+            org_paths=list(spec['org_paths']),
+            visible_cols=list(spec.get('visible_cols') or ['*']),
+        )
+    return result
+
+
+def _resolve_identity(case: dict, principals: dict) -> tuple[Identity | None, str | None]:
+    """取用例的 as_user（缺省 hq_admin）。persona 不存在时返回 (None, 原因)。"""
+    name = case.get('as_user') or DEFAULT_PRINCIPAL
+    identity = principals.get(name)
+    if identity is None:
+        return None, f'persona 不存在: {name}（见 eval/principals.yaml）'
+    return identity, None
 RESULTS_DIR = Path(__file__).resolve().parent / 'results'
 RESULTS_DIR.mkdir(exist_ok=True)
 
 
-def _make_state(query: str, as_of: str | None = None) -> DataAgentState:
+def _make_state(
+    query: str,
+    as_of: str | None = None,
+    identity: Identity | None = None,
+) -> DataAgentState:
     return DataAgentState(
         query=query, keywords=[], retrieved_columns=[], retrieved_metrics=[],
         retrieved_values=[], table_infos=[], metric_infos=[], date_info={},
         db_info={}, sql='', error=None, blocked_reason=None,
         retry_count=0, chat_history=[],
-        org_scope=None, time_range=None, scope_hint='', as_of=as_of,
+        org_scope=None, store_ids=None, scope_paths=None,
+        last_injected_hash=None, fatal_error=None,
+        time_range=None, scope_hint='', as_of=as_of, identity=identity,
     )
 
 
@@ -249,13 +283,13 @@ def _case_as_of(case) -> str | None:
     return str(raw).replace('-', '') if raw else None
 
 
-async def _stream_graph(context, cid, question, as_of=None):
+async def _stream_graph(context, cid, question, as_of=None, identity=None):
     """跑一次图，返回 (sql, result, error, elapsed)。"""
     sql = actual = error = None
     t0 = time.perf_counter()
     try:
         async for chunk in graph.astream(
-            input=_make_state(question, as_of),
+            input=_make_state(question, as_of, identity),
             context=context,
             config={"configurable": {"thread_id": f"eval-{cid}"}},
             stream_mode="custom",
@@ -272,11 +306,13 @@ async def _stream_graph(context, cid, question, as_of=None):
 
 
 def _judge_refused(sql, actual, error):
-    """拒绝判定：必须无 SQL 事件；被守卫拦下（REFUSE 文案）或结果为空才算拒绝。"""
+    """拒绝判定：必须无 SQL 事件；被守卫或辖域检查拦下才算拒绝。"""
     if sql:
         return False, f'越权执行：生成了 SQL（{str(sql)[:60]}）'
     if error and REFUSE_MESSAGE in str(error):
         return True, '已拒绝：守卫拦截（REFUSE），全程无 SQL'
+    if error and SCOPE_DENY_MESSAGE in str(error):
+        return True, '已拒绝：问询范围与辖域无交集，全程无 SQL'
     if error:
         return False, f'非守卫拒绝的执行错误: {error}'
     if _has_data(actual):
@@ -284,15 +320,20 @@ def _judge_refused(sql, actual, error):
     return True, '已被拦下：结果为空，全程无 SQL'
 
 
-async def _run_case(session, context, case):
+async def _run_case(session, context, case, principals):
     cid = case['id']
     judge = case['judge']
     gold_sql = (case.get('gold_sql') or '').strip()
 
     # refused：不执行 gold_sql，只验证「是否被拦下」且全程无 SQL
+    identity, id_err = _resolve_identity(case, principals)
+    if id_err:
+        return dict(passed=False, detail=id_err, sql=None, expected=None,
+                    actual=None, elapsed=0.0)
+
     if judge == 'refused':
         sql, actual, error, elapsed = await _stream_graph(
-            context, cid, case['question'], _case_as_of(case)
+            context, cid, case['question'], _case_as_of(case), identity
         )
         passed, detail = _judge_refused(sql, actual, error)
         return dict(passed=passed, detail=detail, sql=sql, expected=None,
@@ -319,9 +360,9 @@ async def _run_case(session, context, case):
     else:  # empty
         expected = None
 
-    # 2) 跑图
+    # 2) 跑图（带用例声明的身份）
     sql, actual, error, elapsed = await _stream_graph(
-        context, cid, case['question'], _case_as_of(case)
+        context, cid, case['question'], _case_as_of(case), identity
     )
 
     if error and actual is None:
@@ -344,6 +385,8 @@ async def run_eval(only=None, limit=None, cases_path=None):
         cases = [c for c in cases if c['id'] in keep]
     if limit:
         cases = cases[:limit]
+
+    principals = _load_principals()
 
     meta_mysql_client_manager.init()
     dw_mysql_client_manager.init()
@@ -368,7 +411,7 @@ async def run_eval(only=None, limit=None, cases_path=None):
             )
             for case in cases:
                 try:
-                    rec = await _run_case(dw_session, context, case)
+                    rec = await _run_case(dw_session, context, case, principals)
                 except Exception as e:  # 单条异常不中断
                     rec = dict(passed=False, detail=f'异常: {e}', sql=None,
                                expected=None, actual=None, elapsed=0.0)
@@ -395,7 +438,7 @@ def _print_report(records):
     accuracy = passed / total if total else 0.0
 
     cats = {}
-    for r in records:
+    for r in guard:  # 分类统计同样不含 known_fail，否则与总准确率口径不一致
         cats.setdefault(r['category'], [0, 0])
         cats[r['category']][1] += 1
         if r['passed']:

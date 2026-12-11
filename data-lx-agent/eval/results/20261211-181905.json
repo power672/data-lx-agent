@@ -1,0 +1,29 @@
+{
+  "run_at": "2026-12-11T18:19:05.946393",
+  "total": 1,
+  "passed": 0,
+  "accuracy": 0.0,
+  "known_fail_total": 0,
+  "known_fail_passed": 0,
+  "by_category": {
+    "chain": [
+      0,
+      1
+    ]
+  },
+  "cases": [
+    {
+      "passed": false,
+      "detail": "实际结果缺失",
+      "sql": null,
+      "expected": "32022622.69",
+      "actual": null,
+      "elapsed": 0.04,
+      "id": "C04",
+      "category": "chain",
+      "question": "2026 年 11 月全国销售额是多少",
+      "judge": "exact",
+      "known_fail": false
+    }
+  ]
+}

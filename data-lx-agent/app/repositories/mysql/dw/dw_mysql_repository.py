@@ -107,3 +107,22 @@ class DWMysqlRepository:
         await self._ensure_statement_timeout()
         result = await self.session.execute(text(sql))
         return [dict(row) for row in result.mappings().fetchall()]
+
+    async def fetch_store_ids(self, org_paths: list[str]) -> list[str]:
+        """按组织路径前缀查询可见门店 ID（M1b-1）。
+
+        用参数化绑定，不把 org_paths 拼进 SQL 文本。
+        返回去重后的 store_id（dw.dim_store.store_id 为 varchar，形如 S00001），升序。
+        """
+        if not org_paths:
+            return []
+        await self._ensure_statement_timeout()
+        conditions = " OR ".join(f"o.path LIKE :p{i}" for i in range(len(org_paths)))
+        sql = (
+            "SELECT DISTINCT s.store_id "
+            "FROM dw.dim_org o JOIN dw.dim_store s ON s.org_id = o.org_id "
+            f"WHERE {conditions} ORDER BY s.store_id"
+        )
+        params = {f"p{i}": f"{p}%" for i, p in enumerate(org_paths)}
+        result = await self.session.execute(text(sql), params)
+        return sorted({str(row[0]) for row in result.fetchall()})

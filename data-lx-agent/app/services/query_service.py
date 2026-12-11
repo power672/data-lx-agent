@@ -20,6 +20,7 @@ from langchain_huggingface import HuggingFaceEmbeddings
 from app.agent.context import DataAgentContext
 from app.agent.graph import graph
 from app.agent.state import DataAgentState
+from app.core.auth import Identity
 from app.core.context import thread_id_ctx_var
 from app.core.log import logger
 from app.repositories.es.value_es_repository import ValueEsRepository
@@ -41,7 +42,12 @@ def _sse_data(obj) -> str:
     return f"data: {json.dumps(obj, ensure_ascii=False, default=str)}\n\n"
 
 
-def _build_state(query: str, chat_history: list[dict], as_of: str | None = None) -> DataAgentState:
+def _build_state(
+    query: str,
+    chat_history: list[dict],
+    as_of: str | None = None,
+    identity: Identity | None = None,
+) -> DataAgentState:
     """构造完整初始状态（约束 P6：全字段初始化，非文档的只给 query）。"""
     return DataAgentState(
         query=query,
@@ -59,9 +65,14 @@ def _build_state(query: str, chat_history: list[dict], as_of: str | None = None)
         retry_count=0,
         chat_history=chat_history,
         org_scope=None,
+        store_ids=None,
+        scope_paths=None,
+        last_injected_hash=None,
+        fatal_error=None,
         time_range=None,
         scope_hint="",
         as_of=as_of,
+        identity=identity,
     )
 
 
@@ -86,7 +97,13 @@ class QueryService:
         self.dw_mysql_repository = dw_mysql_repository
         self.chat_repository = chat_repository
 
-    async def query(self, query: str, thread_id: str, as_of: str | None = None):
+    async def query(
+        self,
+        query: str,
+        thread_id: str,
+        as_of: str | None = None,
+        identity: Identity | None = None,
+    ):
         """异步生成器：流式执行智能体查询，逐条产出 SSE 消息。
 
         thread_id 用于多轮对话记忆：同一会话共享历史，
@@ -108,7 +125,7 @@ class QueryService:
             meta_mysql_repository=self.meta_mysql_repository,
             dw_mysql_repository=self.dw_mysql_repository,
         )
-        state = _build_state(query, chat_history, as_of)
+        state = _build_state(query, chat_history, as_of, identity)
 
         stream = graph.astream(
             input=state, context=context, config=config, stream_mode="custom"
@@ -148,7 +165,16 @@ class QueryService:
                 thread_id, query, sql_text, result_rows, error_text
             )
         else:
-            # 正常结束（while 循环 break 后）：流关闭后落库（约束 S2）
+            # 正常结束（while 循环 break 后）
+            # 致命错误兜底：resolve_scope / inject_scope 只写 state 不发 SSE，
+            # 这里读最终状态补发一次 error 事件（不推 result）。
+            final_state = await graph.aget_state(config)
+            fatal = (final_state.values or {}).get("fatal_error") if final_state else None
+            if fatal and error_text is None:
+                error_text = fatal
+                yield _sse_data({"error": fatal})
+
+            # 流关闭后落库（约束 S2）
             await self._persist_turn(
                 thread_id, query, sql_text, result_rows, error_text
             )

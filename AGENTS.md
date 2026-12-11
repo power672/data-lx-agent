@@ -60,8 +60,8 @@ data-lx-agent/frontend/  React + Echarts
 ## 当前状态
 - **业务设定**：零食连锁（5 大区 / 15 省区 / 25 城市 / 100 门店 / 9 品类 / 24 指标，20 启用）
 - **数据**：14 张链式表；L0 数据 118 万单 / 543 万行
-- **应用层**：15 个节点（含 resolve_org / resolve_time），以 add_node 与 graph-manifest.yaml 为准
-- **评测**：13 条护栏 13/13；门禁退出码 0=通过 1=质量回退 2=安全红线
+- **应用层**：17 个节点（含 resolve_scope / resolve_org / resolve_time），以 add_node 与 graph-manifest.yaml 为准
+- **评测**：16 条护栏 16/16（含 3 条越权用例）；门禁退出码 0=通过 1=质量回退 2=安全红线
 - **规范**：9 份基线（Requirement/Scenario 结构），openspec validate --specs 9 passed
 - **探针**：scripts/check_contracts.py 六条
 - **已归档**：28 个变更，最近为 probe-hardening（探针自检与覆盖率断言）、retire-changelog（退役 changelog）

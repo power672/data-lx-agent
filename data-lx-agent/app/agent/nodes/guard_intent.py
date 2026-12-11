@@ -83,4 +83,4 @@ async def guard_intent(state: DataAgentState, runtime: Runtime[DataAgentContext]
         hit,
         query,
     )
-    return {"blocked_reason": "write_intent"}
+    return {"blocked_reason": "write_intent", "fatal_error": REFUSE_MESSAGE}

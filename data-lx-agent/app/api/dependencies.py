@@ -7,7 +7,7 @@
 
 from typing import Optional
 
-from fastapi import Depends
+from fastapi import Depends, Header, HTTPException
 from langchain_core.language_models import BaseChatModel
 from langchain_huggingface import HuggingFaceEmbeddings
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +21,7 @@ from app.clients import (
     meta_mysql_client_manager,
     qdrant_client_manager,
 )
+from app.core.auth import AuthError, Identity, decode_token
 from app.repositories.es.value_es_repository import ValueEsRepository
 from app.repositories.mysql.chat.chat_repository import ChatRepository
 from app.repositories.mysql.dw.dw_mysql_repository import DWMysqlRepository
@@ -44,6 +45,22 @@ def get_llm_client() -> BaseChatModel:
 def get_embedding_client() -> HuggingFaceEmbeddings:
     """获取本地 Embedding 客户端（惰性加载，单例）。"""
     return embedding_client_manager.get_client()
+
+
+def get_identity(authorization: Optional[str] = Header(default=None)) -> Identity:
+    """解析请求身份（M1b-1）。
+
+    只做解析与 401：不解析辖域、不注入 SQL（属后续批次）。
+    """
+    if not authorization:
+        raise HTTPException(status_code=401, detail="缺少 Authorization 请求头")
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        raise HTTPException(status_code=401, detail="Authorization 格式应为 Bearer <token>")
+    try:
+        return decode_token(token)
+    except AuthError as e:
+        raise HTTPException(status_code=401, detail=str(e)) from e
 
 
 async def get_meta_session():

@@ -11,7 +11,7 @@ schema: spec-driven
 context: |
   数仓灵犀项目必须遵守以下不可推断的硬约束（详见 openspec/project.md）：
   - 生成的 SQL 只允许 SELECT，validate_sql 节点必须强制拦截一切 DML/DDL 语句；dw 库使用只读账号作为纵深防御。
-  - 技术栈锁定：FastAPI、SQLAlchemy、asyncmy、Qdrant、Elasticsearch、BGE(bge-large-zh-v1.5)、LangChain、LangGraph、DeepSeek、jieba、OmegaConf、Loguru、uv、sqlglot。
+  - 技术栈锁定：FastAPI、SQLAlchemy、asyncmy、Qdrant、Elasticsearch、BGE(bge-large-zh-v1.5)、LangChain、LangGraph、DeepSeek、jieba、OmegaConf、Loguru、uv、sqlglot、PyJWT。
   - MySQL 三库分离：meta（元数据）+ dw（数仓，只读）+ chat（会话数据）。元数据固定 4 表：table_info/column_info/metric_info/column_metric。
   - 字段语义角色必须支持 primary_key/foreign_key/measure/dimension。
   - Agent 工作流以 add_node / graph-manifest.yaml 为准（约束 D），顺序不变量固定（节点可增删，但必须走变更并同步 manifest）。

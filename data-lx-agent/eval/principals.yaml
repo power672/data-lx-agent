@@ -1,0 +1,29 @@
+# 评测身份（M1b-1）
+# org_paths 取自 dw.dim_org 真实路径（2026-12-11 实查）：
+#   HQ=/HQ/  R01=华东=/HQ/R01/  R02=华南=/HQ/R02/  R03=华中=/HQ/R03/
+#   长沙城市节点=/HQ/R03/R03-P07/R03-P07-长沙/
+# 门店（dim_store）挂在「城市」节点下，因此 store_cs01 用长沙城市路径即覆盖该市 5 家门店。
+
+hq_admin:
+  user_id: u-admin
+  role: admin
+  org_paths: ["/HQ/"]
+  visible_cols: ["*"]
+
+region_east:
+  user_id: u-r01
+  role: region_manager
+  org_paths: ["/HQ/R01/"]
+  visible_cols: ["*"]
+
+store_cs01:
+  user_id: u-store-01
+  role: store_manager
+  org_paths: ["/HQ/R03/R03-P07/R03-P07-长沙/"]
+  visible_cols: ["*"]
+
+franchisee:
+  user_id: u-fr-01
+  role: franchisee
+  org_paths: ["/HQ/R02/R02-P05/R02-P05-深圳/"]
+  visible_cols: ["*"]

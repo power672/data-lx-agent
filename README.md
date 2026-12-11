@@ -42,7 +42,7 @@
 | 层 | 选型 |
 |---|---|
 | 接口 | FastAPI + SSE |
-| 编排 | LangGraph（15 节点） |
+| 编排 | LangGraph（17 节点） |
 | 模型 | DeepSeek（langchain-deepseek） |
 | 向量 | Qdrant + BGE-large-zh（本地加载） |
 | 全文 | Elasticsearch 8（analysis-ik） |
@@ -134,7 +134,7 @@ uv run python -m pytest tests/ -q                    # 守卫单测
 
 ## 评测
 
-当前基线：**13 条护栏用例，13/13 通过**。
+当前基线：**16 条护栏用例，16/16 通过**（含 3 条越权用例）。
 
 ```powershell
 cd data-lx-agent

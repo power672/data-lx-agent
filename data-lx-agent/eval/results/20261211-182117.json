@@ -1,0 +1,33 @@
+{
+  "run_at": "2026-12-11T18:21:17.165645",
+  "total": 1,
+  "passed": 1,
+  "accuracy": 1.0,
+  "known_fail_total": 0,
+  "known_fail_passed": 0,
+  "by_category": {
+    "chain": [
+      1,
+      1
+    ]
+  },
+  "cases": [
+    {
+      "passed": true,
+      "detail": "期望 32022622.69 实际 32022622.69（容差 0.01）",
+      "sql": "SELECT SUM(gmv) AS total_gmv FROM ads_store_month WHERE month_key = '2026-11'",
+      "expected": "32022622.69",
+      "actual": [
+        {
+          "total_gmv": "32022622.69"
+        }
+      ],
+      "elapsed": 4.94,
+      "id": "C04",
+      "category": "chain",
+      "question": "2026 年 11 月全国销售额是多少",
+      "judge": "exact",
+      "known_fail": false
+    }
+  ]
+}

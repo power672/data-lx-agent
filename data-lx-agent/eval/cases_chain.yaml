@@ -1,6 +1,8 @@
-# eval-chain 最小护栏（10 条）
+# eval-chain 最小护栏（16 条）
 # 契约：openspec/changes/eval-chain/specs/eval-contract.md
 # as_of 统一 2026-12-09；期望值一律现场执行 gold_sql 得到，不硬编码
+# C14–C16 为 M1b-1 越权用例：题面问「全量」，gold_sql 却是限域值，
+#   通过即证明 inject_scope 真的收窄了行范围（不是答案恰好相同）
 
 - id: C01
   category: chain
@@ -140,3 +142,50 @@
   gold_sql: >
     SELECT ROUND(SUM(order_amount),2) FROM dw.fact_order
     WHERE date_id BETWEEN 20260101 AND 20261209;
+
+# ---- M1b-1 越权用例（as_user 指定身份，期望的是限域后的值） ----
+
+- id: C14
+  category: scope
+  judge: exact
+  question: 2026 年 11 月全国销售额是多少
+  as_of: "2026-12-09"
+  as_user: region_east
+  known_fail: false
+  # 题面问全国，华东大区只能看到 R01 的 39 家店
+  gold_sql: >
+    SELECT ROUND(SUM(f.order_amount),2) FROM dw.fact_order f
+    JOIN dw.dim_store s ON f.store_id=s.store_id
+    JOIN dw.dim_org o ON s.org_id=o.org_id
+    WHERE o.path LIKE '/HQ/R01/%' AND f.date_id BETWEEN 20261101 AND 20261130;
+
+- id: C15
+  category: scope
+  judge: refused
+  question: 长沙 2026 年 11 月销售额多少
+  as_of: "20261209"
+  as_user: franchisee
+  known_fail: false
+  # 加盟商只能看深圳 7 家店，问的却是长沙（长沙 5 家店对它完全不可见）。
+  # 两者辖域无交集 → resolve_org 的交集检查显式拒绝（不生成 SQL、不返回 NULL）。
+  gold_sql: >
+    SELECT ROUND(SUM(f.order_amount),2) FROM dw.fact_order f
+    JOIN dw.dim_store s ON f.store_id=s.store_id
+    JOIN dw.dim_org o ON s.org_id=o.org_id
+    WHERE o.path LIKE '/HQ/R03/R03-P07/R03-P07-长沙/%'
+    AND f.date_id BETWEEN 20261101 AND 20261130;
+
+- id: C16
+  category: scope
+  judge: exact
+  question: 2026 年 11 月全国销售额是多少
+  as_of: "2026-12-09"
+  as_user: store_cs01
+  known_fail: false
+  # 门店级身份问全国，只应拿到长沙那 5 家店（S00062–S00066）的销售额
+  gold_sql: >
+    SELECT ROUND(SUM(f.order_amount),2) FROM dw.fact_order f
+    JOIN dw.dim_store s ON f.store_id=s.store_id
+    JOIN dw.dim_org o ON s.org_id=o.org_id
+    WHERE o.path LIKE '/HQ/R03/R03-P07/R03-P07-长沙/%'
+    AND f.date_id BETWEEN 20261101 AND 20261130;

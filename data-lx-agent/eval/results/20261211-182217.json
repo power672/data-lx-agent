@@ -1,0 +1,67 @@
+{
+  "run_at": "2026-12-11T18:22:17.651960",
+  "total": 2,
+  "passed": 2,
+  "accuracy": 1.0,
+  "known_fail_total": 1,
+  "known_fail_passed": 0,
+  "by_category": {
+    "scope": [
+      2,
+      3
+    ]
+  },
+  "cases": [
+    {
+      "passed": true,
+      "detail": "期望 11939357.99 实际 11939357.99（容差 0.01）",
+      "sql": "SELECT SUM(gmv) AS total_gmv FROM ads_store_month WHERE month_key = '2026-11';",
+      "expected": "11939357.99",
+      "actual": [
+        {
+          "total_gmv": "11939357.99"
+        }
+      ],
+      "elapsed": 4.0,
+      "id": "C14",
+      "category": "scope",
+      "question": "2026 年 11 月全国销售额是多少",
+      "judge": "exact",
+      "known_fail": false
+    },
+    {
+      "passed": false,
+      "detail": "实际结果取不出任何标量",
+      "sql": "SELECT SUM(ads_store_month.gmv) AS 销售额\nFROM ads_store_month\nJOIN dim_store ON ads_store_month.store_id = dim_store.store_id\nWHERE dim_store.city = '长沙'\n  AND ads_store_month.month_key = '2026-11'",
+      "expected": "1502816.12",
+      "actual": [
+        {
+          "销售额": null
+        }
+      ],
+      "elapsed": 3.8,
+      "id": "C15",
+      "category": "scope",
+      "question": "长沙 2026 年 11 月销售额多少",
+      "judge": "exact",
+      "known_fail": true
+    },
+    {
+      "passed": true,
+      "detail": "期望 1502816.12 实际 1502816.12（容差 0.01）",
+      "sql": "SELECT SUM(gmv) AS total_gmv FROM ads_store_month WHERE month_key = '2026-11';",
+      "expected": "1502816.12",
+      "actual": [
+        {
+          "total_gmv": "1502816.12"
+        }
+      ],
+      "elapsed": 3.13,
+      "id": "C16",
+      "category": "scope",
+      "question": "2026 年 11 月全国销售额是多少",
+      "judge": "exact",
+      "known_fail": false
+    }
+  ]
+}

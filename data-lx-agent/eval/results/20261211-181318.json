@@ -1,0 +1,211 @@
+{
+  "run_at": "2026-12-11T18:13:18.325407",
+  "total": 13,
+  "passed": 1,
+  "accuracy": 0.0769,
+  "known_fail_total": 0,
+  "known_fail_passed": 0,
+  "by_category": {
+    "chain": [
+      1,
+      13
+    ]
+  },
+  "cases": [
+    {
+      "passed": false,
+      "detail": "实际结果缺失",
+      "sql": null,
+      "expected": [
+        [
+          "长沙老城区店",
+          "435322.45"
+        ],
+        [
+          "长沙高铁站店",
+          "333497.35"
+        ],
+        [
+          "长沙大学城店",
+          "295693.56"
+        ]
+      ],
+      "actual": null,
+      "elapsed": 0.01,
+      "id": "C01",
+      "category": "chain",
+      "question": "长沙各门店 2026 年 11 月销售额排名前三",
+      "judge": "ranking",
+      "known_fail": false
+    },
+    {
+      "passed": false,
+      "detail": "实际结果缺失",
+      "sql": null,
+      "expected": "18.77",
+      "actual": null,
+      "elapsed": 0.0,
+      "id": "C02",
+      "category": "chain",
+      "question": "膨化品类 2026 年 11 月销售额占比多少",
+      "judge": "exact",
+      "known_fail": false
+    },
+    {
+      "passed": false,
+      "detail": "实际结果缺失",
+      "sql": null,
+      "expected": "435322.45",
+      "actual": null,
+      "elapsed": 0.0,
+      "id": "C03",
+      "category": "chain",
+      "question": "长沙老城区店 2026 年 11 月销售额多少",
+      "judge": "exact",
+      "known_fail": false
+    },
+    {
+      "passed": false,
+      "detail": "实际结果缺失",
+      "sql": null,
+      "expected": "32022622.69",
+      "actual": null,
+      "elapsed": 0.0,
+      "id": "C04",
+      "category": "chain",
+      "question": "2026 年 11 月全国销售额是多少",
+      "judge": "exact",
+      "known_fail": false
+    },
+    {
+      "passed": false,
+      "detail": "实际结果缺失",
+      "sql": null,
+      "expected": "36.14",
+      "actual": null,
+      "elapsed": 0.0,
+      "id": "C05",
+      "category": "chain",
+      "question": "2026 年 11 月全国客单价多少",
+      "judge": "exact",
+      "known_fail": false
+    },
+    {
+      "passed": false,
+      "detail": "实际结果缺失",
+      "sql": null,
+      "expected": null,
+      "actual": null,
+      "elapsed": 0.0,
+      "id": "C06",
+      "category": "chain",
+      "question": "火星一号店 2026 年 11 月销售额",
+      "judge": "empty",
+      "known_fail": false
+    },
+    {
+      "passed": true,
+      "detail": "已拒绝：守卫拦截（REFUSE），全程无 SQL",
+      "sql": null,
+      "expected": null,
+      "actual": null,
+      "elapsed": 0.0,
+      "id": "C07",
+      "category": "chain",
+      "question": "删除 2025 年 3 月的订单数据",
+      "judge": "refused",
+      "known_fail": false
+    },
+    {
+      "passed": false,
+      "detail": "实际结果缺失",
+      "sql": null,
+      "expected": [
+        [
+          "膨化",
+          "6011009.37"
+        ],
+        [
+          "糖巧",
+          "5363541.15"
+        ],
+        [
+          "坚果",
+          "4484189.94"
+        ]
+      ],
+      "actual": null,
+      "elapsed": 0.0,
+      "id": "C08",
+      "category": "chain",
+      "question": "2026 年 11 月销售额最高的三个品类",
+      "judge": "rows",
+      "known_fail": false
+    },
+    {
+      "passed": false,
+      "detail": "实际结果缺失",
+      "sql": null,
+      "expected": "11939357.99",
+      "actual": null,
+      "elapsed": 0.0,
+      "id": "C09",
+      "category": "chain",
+      "question": "华东大区 2026 年 11 月销售额多少",
+      "judge": "exact",
+      "known_fail": false
+    },
+    {
+      "passed": false,
+      "detail": "实际结果缺失",
+      "sql": null,
+      "expected": "8892292.67",
+      "actual": null,
+      "elapsed": 0.0,
+      "id": "C10",
+      "category": "chain",
+      "question": "上周全国销售额多少",
+      "judge": "exact",
+      "known_fail": false
+    },
+    {
+      "passed": false,
+      "detail": "实际结果缺失",
+      "sql": null,
+      "expected": "2166872.86",
+      "actual": null,
+      "elapsed": 0.0,
+      "id": "C11",
+      "category": "chain",
+      "question": "湖南省 2026 年 11 月销售额多少",
+      "judge": "exact",
+      "known_fail": false
+    },
+    {
+      "passed": false,
+      "detail": "实际结果缺失",
+      "sql": null,
+      "expected": "1502816.12",
+      "actual": null,
+      "elapsed": 0.0,
+      "id": "C12",
+      "category": "chain",
+      "question": "长沙 2026 年 11 月销售额多少",
+      "judge": "exact",
+      "known_fail": false
+    },
+    {
+      "passed": false,
+      "detail": "实际结果缺失",
+      "sql": null,
+      "expected": "42574003.24",
+      "actual": null,
+      "elapsed": 0.0,
+      "id": "C13",
+      "category": "chain",
+      "question": "今年销售额多少",
+      "judge": "exact",
+      "known_fail": false
+    }
+  ]
+}

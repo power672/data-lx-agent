@@ -92,6 +92,7 @@
 | 配置 | OmegaConf 2.3.0 + PyYAML 6.0.3 | 配置管理 |
 | 日志 | Loguru 0.7.3 | 日志 |
 | SQL 解析 | sqlglot | AST 校验与谓词注入 |
+| JWT 校验 | PyJWT | 解析 Authorization，解出身份 |
 | 依赖/环境 | uv + Docker Compose | 包管理 + 基础服务 |
 
 ### 约束 C · 数据架构

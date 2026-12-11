@@ -72,6 +72,11 @@ class LLMConfig:
 
 
 @dataclass
+class AuthConfig:
+    jwt_secret: str
+
+
+@dataclass
 class AppConfig:
     logging: LoggingConfig
     db_meta: DBConfig
@@ -82,6 +87,7 @@ class AppConfig:
     embedding: EmbeddingConfig
     es: ESConfig
     llm: LLMConfig
+    auth: AuthConfig
 
 
 # 配置文件路径：基于本文件定位，与当前工作目录无关

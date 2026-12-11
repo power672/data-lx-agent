@@ -54,3 +54,6 @@ es:
 llm:
   model_name: deepseek-chat
   api_key: ${oc.env:DEEPSEEK_API_KEY,""}
+
+auth:
+  jwt_secret: ${oc.env:JWT_SECRET,"dev-only-secret-change-me-32bytes-min"}

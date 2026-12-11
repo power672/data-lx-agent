@@ -6,6 +6,7 @@ State = 图运行过程中实时更新的「流动数据」。
 
 from typing import Optional, TypedDict
 
+from app.core.auth import Identity
 from app.models.es.value_info_es import ValueInfoEs
 from app.models.qdrant.column_info_qdrant import ColumnInfoQdrant
 from app.models.qdrant.metric_info_qdrant import MetricInfoQdrant
@@ -83,6 +84,11 @@ class DataAgentState(TypedDict):
     blocked_reason: str | None                  # 写入意图拦截原因（None 表示未拦截）
     retry_count: int                            # 纠错重试计数（约束 L4）
     chat_history: list[dict]                    # 历史对话（多轮记忆，[{"query","sql"}]）
+    identity: Optional[Identity]                # 当前请求身份（M1b-1），未鉴权为 None
+    store_ids: Optional[list[str]]              # 权限辖域内的门店 ID（resolve_scope 结果，M1b-1；dw 里为 varchar）
+    scope_paths: Optional[list[str]]            # 辖域原始 org_paths（resolve_scope 结果，M1b-1）
+    last_injected_hash: Optional[str]           # 上一次注入结果的 sha1（inject_scope 幂等用，M1b-1）
+    fatal_error: Optional[str]                  # 致命错误：鉴权/辖域/注入失败，不可重试、不可清除
 
 
 def format_chat_history(chat_history: list[dict]) -> str:

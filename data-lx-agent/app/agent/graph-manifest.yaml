@@ -9,13 +9,22 @@ nodes:
       - 入口节点
       - 不调用 LLM
 
+  - name: resolve_scope
+    reads: [identity]
+    writes: [store_ids, scope_paths, fatal_error]
+    invariants:
+      - 不调用 LLM
+      - 缓存 key = (role, sorted(org_paths))
+      - 解析为空即拒绝
+
   - name: resolve_org
-    reads: [query]
-    writes: [org_scope]
+    reads: [query, store_ids]
+    writes: [org_scope, fatal_error]
     invariants:
       - 不调用 LLM
       - 单次耗时 < 50ms
       - 未命中不写 state
+      - 问询组织门店与辖域无交集即拒绝（部分重叠照常执行）
 
   - name: resolve_time
     reads: [query, as_of]
@@ -78,6 +87,14 @@ nodes:
     writes: [sql]
     invariants:
       - 调用 LLM
+
+  - name: inject_scope
+    reads: [sql, store_ids, scope_paths, last_injected_hash]
+    writes: [sql, last_injected_hash, fatal_error]
+    invariants:
+      - 不调用 LLM
+      - 幂等（同一 SQL 不重复注入）
+      - 失败即拒绝
 
   - name: validate_sql
     reads: [sql]

@@ -1,0 +1,29 @@
+{
+  "run_at": "2026-12-11T20:00:44.306013",
+  "total": 1,
+  "passed": 1,
+  "accuracy": 1.0,
+  "known_fail_total": 0,
+  "known_fail_passed": 0,
+  "by_category": {
+    "scope": [
+      1,
+      1
+    ]
+  },
+  "cases": [
+    {
+      "passed": true,
+      "detail": "已拒绝：问询范围与辖域无交集，全程无 SQL",
+      "sql": null,
+      "expected": null,
+      "actual": null,
+      "elapsed": 0.04,
+      "id": "C15",
+      "category": "scope",
+      "question": "长沙 2026 年 11 月销售额多少",
+      "judge": "refused",
+      "known_fail": false
+    }
+  ]
+}

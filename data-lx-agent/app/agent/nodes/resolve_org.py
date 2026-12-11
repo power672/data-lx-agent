@@ -5,7 +5,11 @@
 
 不调用 LLM；未识别时不写 state（行为与变更前完全一致）。
 
-结构：`detect_org` 为纯函数（不碰 IO），`resolve_org` 为图节点。
+M1b-1 起额外做一次**辖域交集检查**：若问句点名的组织所辖门店与调用者辖域
+完全不相交，说明用户问的是自己看不到的区域，显式拒绝（不再返回 NULL 让用户困惑）。
+只判「完全不相交」；部分重叠照常执行，由 inject_scope 自然限域。
+
+结构：`detect_org` / `check_scope_overlap` 为纯函数（不碰 IO），`resolve_org` 为图节点。
 """
 
 from langgraph.runtime import Runtime
@@ -15,6 +19,8 @@ from app.agent.state import DataAgentState, OrgScopeState
 from app.core.log import logger
 
 ORG_QUERY = "SELECT org_id, org_name, org_type, level, path FROM dim_org WHERE level BETWEEN 2 AND 4"
+
+SCOPE_DENY_MESSAGE = "问询范围超出你的权限，请缩小到你可见的区域"
 
 
 def detect_org(query: str, orgs: list[dict]) -> OrgScopeState | None:
@@ -34,8 +40,21 @@ def detect_org(query: str, orgs: list[dict]) -> OrgScopeState | None:
     return None
 
 
+def check_scope_overlap(
+    biz_store_ids: list[str] | None, store_ids: list[str] | None
+) -> bool:
+    """问询组织所辖门店与调用者辖域是否有交集。
+
+    返回 True 表示可以继续（有交集，或无法判定）；
+    返回 False 仅限「双方都能解析出门店且完全不相交」这一种情形。
+    """
+    if not biz_store_ids or not store_ids:
+        return True
+    return bool(set(biz_store_ids) & set(store_ids))
+
+
 async def resolve_org(state: DataAgentState, runtime: Runtime[DataAgentContext]):
-    """识别问句中的组织范围，写入 org_scope。"""
+    """识别问句中的组织范围，写入 org_scope，并做辖域交集检查。"""
     writer = runtime.stream_writer
     writer({"stage": "识别组织范围"})
 
@@ -47,6 +66,31 @@ async def resolve_org(state: DataAgentState, runtime: Runtime[DataAgentContext])
         logger.info("未识别组织范围：query={}", state["query"])
         writer({"stage": "未识别组织范围"})
         return {}
+
+    # 辖域交集检查：只拒绝「完全不相交」，部分重叠交回 inject_scope 限域
+    store_ids = state.get("store_ids")
+    if store_ids:
+        try:
+            biz_store_ids = await dw_mysql_repository.fetch_store_ids(
+                [hit["path_prefix"]]
+            )
+        except Exception as e:  # noqa: BLE001
+            # 解析失败维持原有行为：不额外报错，让后续注入负责限域
+            logger.warning(
+                "问询组织门店解析失败，跳过交集检查：org={} err={}", hit["org_name"], e
+            )
+        else:
+            if not check_scope_overlap(biz_store_ids, store_ids):
+                logger.warning(
+                    "问询范围超出辖域：query={} org={} biz_stores={} my_stores={}",
+                    state["query"],
+                    hit["org_name"],
+                    len(biz_store_ids),
+                    len(store_ids),
+                )
+                writer({"stage": "拒绝越权问询"})
+                writer({"error": SCOPE_DENY_MESSAGE})
+                return {"fatal_error": SCOPE_DENY_MESSAGE}
 
     logger.info(
         "识别组织范围：{}（{}，level {}，prefix {}）",
