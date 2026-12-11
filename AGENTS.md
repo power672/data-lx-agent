@@ -41,7 +41,7 @@ propose（写变更）→ 人工 review → apply（逐任务实现 + 验收）�
 ```powershell
 cd data-lx-agent
 uv run python -m pytest tests/ -q                                       # 守卫单测（14 条）
-uv run python scripts/check_contracts.py                                # 契约探针（7 条）
+uv run python scripts/check_contracts.py                                # 契约探针（6 条）
 uv run python app/scripts/check_graph_manifest.py                       # 节点契约一致
 # 评测（当前基线：13 条）
 uv run --env-file .env python eval/run_eval.py --file eval/cases_chain.yaml
@@ -62,7 +62,7 @@ data-lx-agent/frontend/  React + Echarts
 - **应用层**：15 个节点（含 resolve_org / resolve_time），以 add_node 与 graph-manifest.yaml 为准
 - **评测**：13 条护栏 13/13；门禁退出码 0=通过 1=质量回退 2=安全红线
 - **规范**：9 份基线（Requirement/Scenario 结构），openspec validate --specs 9 passed
-- **探针**：scripts/check_contracts.py 七条
+- **探针**：scripts/check_contracts.py 六条
 - **已归档**：26 个变更，最近为 doc-sync（探针⑦ 文档数字一致）、sql-static-guard（M1a）
 - **进行中**：无
 - **下一步**：M1b（鉴权 + 行级辖域注入 + 会话归属）

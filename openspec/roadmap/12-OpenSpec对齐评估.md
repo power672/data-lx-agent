@@ -106,3 +106,10 @@ git diff --diff-filter=M --stat openspec/specs  # 空
 决定：**接受，不拆分、不挪附录。** 拆会削弱可读性与血缘，收益仅为消除 warning。
 
 若将来需要零 warning，可按"每条需求拆 3–4 行表"处理，届时单独评估。
+
+### 该补充机制已于 2026-12-11 退役
+
+本文 §2 第 6 项、§6 决策第 3 条提到的「changelog + 探针④」机制，
+在 archive 可自动合并后已成为冗余：归档目录本身即 delta 原文记录。
+已于 `retire-changelog` 变更中删除 6 份 changelog 与探针④，
+探针由 7 条减为 6 条。历史记录保留不变。
