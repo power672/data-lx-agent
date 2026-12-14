@@ -708,8 +708,8 @@ dependencies = [
     { name = "huggingface-hub" },
     { name = "jieba" },
     { name = "langchain" },
-    { name = "langchain-deepseek" },
     { name = "langchain-huggingface" },
+    { name = "langchain-openai" },
     { name = "langgraph" },
     { name = "loguru" },
     { name = "omegaconf" },
@@ -737,8 +737,8 @@ requires-dist = [
     { name = "huggingface-hub", specifier = "==0.36.0" },
     { name = "jieba", specifier = "==0.42.1" },
     { name = "langchain", specifier = "==1.2.7" },
-    { name = "langchain-deepseek", specifier = "==1.0.1" },
     { name = "langchain-huggingface", specifier = "==1.2.1" },
+    { name = "langchain-openai", specifier = ">=1.8.5" },
     { name = "langgraph", specifier = "==1.0.7" },
     { name = "loguru", specifier = "==0.7.3" },
     { name = "omegaconf", specifier = "==2.3.0" },
@@ -1755,19 +1755,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/8d/6c/467e7f073aa29d8b9338f699545b8618ec6fd221ec838711dea902455246/langchain_core-1.8.5.tar.gz", hash = "sha256:f0391367c1058ccec34dc248238415d8fccfa42db1727b937357888ff1da75cb", size = 1026333, upload-time = "2026-11-25T21:52:26.149Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b5/db/d7dcfa7e409ed07d347924d2a666e3daedef9acff9a438a2350a1aa8c3b6/langchain_core-1.8.5-py3-none-any.whl", hash = "sha256:4eb6ee72e5ef130ab0aef0d7dc3ea0f1ab8f974339c271c4c8a8b92f148fcfac", size = 591373, upload-time = "2026-11-25T21:52:24.346Z" },
-]
-
-[[package]]
-name = "langchain-deepseek"
-version = "1.0.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "langchain-core" },
-    { name = "langchain-openai" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/4e/c4/de579ea21e22777959f214af165761c6cd101248222bcc0886d020d67185/langchain_deepseek-1.0.1.tar.gz", hash = "sha256:e7a0238f2c14e928e1562641b2df639c19cdf867287a7f2293ffb1372daf83ae", size = 147216, upload-time = "2025-11-13T16:29:13.445Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/cd/dd/a803dfbf64273232f3fc82f859487331abb717671bbcdf266fd80de6ef78/langchain_deepseek-1.0.1-py3-none-any.whl", hash = "sha256:0a9862f335f1873370bb0fe1928ac19b8b9292b014ef5412da462ded8bb82c5a", size = 8325, upload-time = "2025-11-13T16:29:12.385Z" },
 ]
 
 [[package]]

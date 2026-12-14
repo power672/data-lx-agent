@@ -40,12 +40,13 @@ propose（写变更）→ 人工 review → apply（逐任务实现 + 验收）�
 ## 验证命令
 ```powershell
 cd data-lx-agent
-uv run python -m pytest tests/ -q                                       # 守卫单测（14 条）
-uv run python scripts/check_contracts.py                                # 契约探针（6 条）
+uv run python -m pytest tests/ -q                                       # 守卫单测（94 条）
+uv run python scripts/check_contracts.py                                # 契约探针（7 条）
 uv run python scripts/check_contracts.py --self-test                   # 探针自检（4 条）
 uv run python scripts/mint_token.py --persona region_east             # 签发开发 token
 uv run python app/scripts/check_graph_manifest.py                       # 节点契约一致
-# 评测（当前基线：16 条）
+uv run --env-file .env python scripts/llm_doctor.py                     # 确认当前模型端点
+# 评测（当前基线：18 条）
 uv run --env-file .env python eval/run_eval.py --file eval/cases_chain.yaml
 # 冒烟
 uv run --env-file .env python scripts/smoke_query.py
@@ -63,8 +64,11 @@ data-lx-agent/frontend/  React + Echarts
 - **数据**：14 张链式表；L0 数据 118 万单 / 543 万行
 - **应用层**：17 个节点（含 resolve_scope / resolve_org / resolve_time），以 add_node 与 graph-manifest.yaml 为准
 - **评测**：18 条护栏 18/18（含 5 条越权用例）；门禁退出码 0=通过 1=质量回退 2=安全红线
+- **模型端点**：默认走 token plan（OpenAI 兼容，P50 ≈ 15s）；
+  直连官方 DeepSeek（P50 ≈ 3.4s）可用 `--env-file .env.deepseek` 切换。
+  单测不调模型，仅评测与冒烟受影响。
 - **规范**：9 份基线（Requirement/Scenario 结构），openspec validate --specs 9 passed
-- **探针**：scripts/check_contracts.py 六条
+- **探针**：scripts/check_contracts.py 七条
 - **已归档**：31 个变更，最近为 `retire-status-markers`（清除状态标记）、`scope-l1`（列级 + 指标级）、`tenant-scope`（鉴权 + 行级辖域注入）
 - **进行中**：无
 - **下一步**：M1b-3（会话归属：owner_id + 认领脚本 + org_path 快照）

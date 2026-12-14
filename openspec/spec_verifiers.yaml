@@ -1,0 +1,10 @@
+# 需求 ↔ 验证 的映射。每条基线 Requirement 一行。
+# 未登记的 Requirement 由 check_evidence.py --specs 报 UNMAPPED。
+# 本文件先建骨架，内容由 spec-traceability 变更逐步补齐。
+version: 1
+mappings: {}
+
+# 示例（暂不启用）：
+# "query-api#鉴权契约 [L0]":
+#   check: pytest_collects
+#   path: data-lx-agent/tests/test_auth.py

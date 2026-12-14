@@ -52,8 +52,11 @@ es:
   index_name: data_agent
 
 llm:
-  model_name: deepseek-chat
-  api_key: ${oc.env:DEEPSEEK_API_KEY,""}
+  model_name: ${oc.env:LLM_MODEL,"deepseek-chat"}
+  api_key: ${oc.env:LLM_API_KEY,""}
+  # base_url 为空时走 langchain 默认行为（模型名自带 provider 前缀或内置推断）；
+  # 非空时按 OpenAI 兼容接口直连（见 app/agent/llm.py）
+  base_url: ${oc.env:LLM_BASE_URL,""}
 
 auth:
   jwt_secret: ${oc.env:JWT_SECRET,"dev-only-secret-change-me-32bytes-min"}

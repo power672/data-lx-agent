@@ -87,7 +87,7 @@
 | Embedding 模型 | BAAI/bge-large-zh-v1.5（1024 维） | 中文语义向量 |
 | Embedding 推理 | 本地加载（HuggingFaceEmbeddings） | 进程内推理，无独立服务 |
 | LLM 编排 | LangChain 1.2.7 + LangGraph 1.0.7 | Agent 工作流 |
-| LLM | langchain-deepseek 1.0.1 | 大模型 |
+| LLM | OpenAI 兼容接口（langchain-openai），base_url 可配 | 大模型 |
 | 中文分词 | jieba 0.42.1 | 关键词提取 |
 | 配置 | OmegaConf 2.3.0 + PyYAML 6.0.3 | 配置管理 |
 | 日志 | Loguru 0.7.3 | 日志 |

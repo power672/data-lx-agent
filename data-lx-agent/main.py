@@ -49,3 +49,14 @@ app.include_router(conversation_router)
 async def health():
     """健康检查探活接口。"""
     return {"status": "ok"}
+
+
+if __name__ == "__main__":
+    # 支持 `python main.py` 直接启动。
+    # 文档（README / AGENTS.md）写的就是这条命令，但此前文件只有 app 定义、
+    # 没有入口，直接跑会「成功退出」而不监听端口——静默失败最难查。
+    # 传 "main:app" 字符串而非 app 对象：与 uvicorn main:app 的调用方式保持一致，
+    # 也让多进程/重载场景能重新导入模块。
+    import uvicorn
+
+    uvicorn.run("main:app", host="127.0.0.1", port=8000)

@@ -46,7 +46,7 @@
 |---|---|
 | 接口 | FastAPI + SSE |
 | 编排 | LangGraph（17 节点） |
-| 模型 | DeepSeek（langchain-deepseek） |
+| 模型 | OpenAI 兼容接口（langchain-openai，base_url 可配） |
 | 向量 | Qdrant + BGE-large-zh（本地加载） |
 | 全文 | Elasticsearch 8（analysis-ik） |
 | 存储 | MySQL 8（meta / dw / chat 三库） |
@@ -130,7 +130,7 @@ propose（写变更）→ 人工 review → apply（实现 + 验收）→ verify
 
 ```bash
 cd data-lx-agent
-uv run python scripts/check_contracts.py            # 6 条契约探针
+uv run python scripts/check_contracts.py            # 7 条契约探针
 uv run python scripts/check_contracts.py --self-test # 探针自检（证明探针仍有效）
 uv run python -m pytest tests/ -q                    # 守卫单测
 ```

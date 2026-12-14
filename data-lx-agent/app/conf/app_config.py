@@ -69,6 +69,8 @@ class ESConfig:
 class LLMConfig:
     model_name: str
     api_key: str
+    # 空串 = 未配置，走 langchain 默认 provider 推断；非空 = OpenAI 兼容接口
+    base_url: str = ""
 
 
 @dataclass

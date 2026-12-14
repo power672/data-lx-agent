@@ -14,6 +14,9 @@ logs/
 .env.*
 .env.local
 !.env.example
+# 端点切换模板也要入库：否则别人只知道「可用 .env.deepseek 切换」，
+# 手上却没有这个文件，也无从知道要填哪三个键
+!.env.deepseek.example
 
 # 编辑器
 .idea/
@@ -23,3 +26,10 @@ logs/
 # 系统
 .DS_Store
 Thumbs.db
+
+# 评测产物：每次运行都会新增，不纳入版本控制
+# 已被跟踪的 73 份历史证据不受影响（gitignore 不会取消跟踪，
+# 要真去掉得用 git rm --cached，属破坏性操作，本次不做）
+# 路径相对于本文件所在目录（data-lx-agent/），故不带 data-lx-agent/ 前缀
+eval/results/*.json
+!eval/results/.gitkeep

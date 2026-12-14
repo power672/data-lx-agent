@@ -130,11 +130,17 @@ def probe_l0(root: Path | None = None) -> tuple[bool, int, list[str]]:
 
 
 def probe_tasks(root: Path | None = None) -> tuple[bool, int, list[str]]:
-    """探针④：在途变更的 tasks.md 是否用复选框且全部完成。"""
+    """探针④：在途变更的 tasks.md 是否用复选框且全部完成。
+
+    与探针⑦的职责划分：变更有 `tasks.evidence.yaml` 时，勾选是否属实
+    由 ⑦ 判定（它会同时看「勾没勾」与「证据成立不成立」），④ 不再数未勾项，
+    只确认复选框格式仍在——否则同一件「没做完」会被两条探针重复报一次。
+    """
     root = root if root is not None else ROOT
     changes = root.parent / "openspec" / "changes"
     problems = []
     total = 0
+    delegated = 0
     for change_dir in sorted(changes.iterdir()):
         if not change_dir.is_dir() or change_dir.name == "archive":
             continue
@@ -153,10 +159,84 @@ def probe_tasks(root: Path | None = None) -> tuple[bool, int, list[str]]:
                 f"{change_dir.name}/tasks.md 无复选框，openspec archive 不会校验完成度"
             )
             continue
+        # 有证据文件 → 完成度交由 ⑦ 判定，这里只管格式
+        if (change_dir / "tasks.evidence.yaml").is_file():
+            delegated += 1
+            continue
         unchecked = sum(1 for line in boxes if re.match(r"^[-*] \[ \]", line))
         if unchecked:
             problems.append(f"{change_dir.name}/tasks.md 有 {unchecked} 项未完成")
-    return (not problems), total, problems
+    return (not problems), total, problems, delegated
+
+
+def probe_evidence(root: Path | None = None) -> tuple[bool, int, list[str]]:
+    """探针⑦：在途变更的任务证据是否属实；基线需求映射是否断裂。
+
+    实现方式：**subprocess 调 check_evidence.py**，而非 import 其函数。
+
+    选 subprocess 的理由：
+    - check_evidence 会 `asyncio.run()` 建库引擎；本脚本在探针②里已用
+      自己的 asyncio.run() 跑过数据库查询，同进程内再嵌套容易踩事件循环
+    - 它与本脚本是两个独立工具，通过 exit code 契约解耦，任一方内部重构
+      不影响另一方；import 会把两者的模块级副作用（sys.path、配置加载）缠在一起
+    - 代价是慢一点（多一次解释器启动，约 0.3s），对每轮一次的探针可接受
+
+    与探针④的分工：④ 在发现 `tasks.evidence.yaml` 时直接跳过该变更
+    （报「由 ⑦ 接管」），避免「没做完」被两条探针重复报。
+    """
+    root = root if root is not None else ROOT
+    changes = root.parent / "openspec" / "changes"
+    script = root / "scripts" / "check_evidence.py"
+    problems: list[str] = []
+    scope_count = 0
+
+    if not script.is_file():
+        return False, 0, [f"找不到 {script.relative_to(root.parent).as_posix()}"]
+
+    def _run(args: list[str]) -> tuple[bool, str]:
+        proc = subprocess.run(
+            [sys.executable, str(script), *args],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+        out = (proc.stdout or "") + (proc.stderr or "")
+        return proc.returncode == 0, out
+
+    # ── 每个在途变更的任务证据 ──
+    for change_dir in sorted(changes.iterdir()):
+        if not change_dir.is_dir() or change_dir.name == "archive":
+            continue
+        if not (change_dir / "tasks.evidence.yaml").is_file():
+            continue  # 无证据文件：由探针④ 按未勾项数兜底
+        scope_count += 1
+        ok, out = _run(["--change", change_dir.name])
+        if not ok:
+            detail = _summarize_evidence(out)
+            problems.append(f"{change_dir.name}/tasks.evidence.yaml {detail}")
+
+    # ── 基线需求映射 ──
+    if (root.parent / "openspec" / "spec_verifiers.yaml").is_file():
+        scope_count += 1
+        ok, out = _run(["--specs"])
+        if not ok:
+            detail = _summarize_evidence(out)
+            problems.append(f"spec_verifiers.yaml {detail}")
+
+    return (not problems), scope_count, problems
+
+
+def _summarize_evidence(out: str) -> str:
+    """从 check_evidence 的输出里摘出有用的一两行，别把整段贴进探针。"""
+    lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+    for ln in lines:
+        if "FAIL：" in ln:
+            return ln.replace("[check_evidence] FAIL：", "")
+    for ln in lines:
+        if ln.startswith("✗"):
+            return ln.lstrip("✗ ")
+    return lines[-1] if lines else "无输出"
 
 
 def probe_proposal(root: Path | None = None) -> tuple[bool, int, list[str]]:
@@ -292,7 +372,11 @@ def _pad(s: str, width: int) -> str:
 SELFTEST_ANCHORS = ("probe_l0", "probe_tasks", "probe_proposal", "probe_doc_facts")
 
 # 依赖真实环境（git 状态、Qdrant、MySQL），无法用临时目录造假
-SELFTEST_EXCLUDED = {"probe_gitignore", "probe_points"}
+# probe_evidence：以 subprocess 跑 check_evidence.py，其路径解析锚定真实仓库根
+# （REPO = scripts/.. 的父级），临时夹具目录下找不到 openspec/specs 与
+# spec_verifiers.yaml，无法构造自洽的合规样本；改由探针⑦ 自身的三条
+# 阳性对照（LIE / STALE / BROKEN，见 tasks.md 与验证记录）人工覆盖。
+SELFTEST_EXCLUDED = {"probe_gitignore", "probe_points", "probe_evidence"}
 
 
 def run_self_test() -> int:
@@ -376,6 +460,24 @@ def run_self_test() -> int:
             t / "tasks_bad" / "repo",
         )
 
+        # ---- ④ 的委派分支：有 evidence 文件时，④ 不再数未勾项 ----
+        # 夹具刻意做成「有未勾项 + 有 evidence」→ ④ 必须 PASS（让位给 ⑦）。
+        # 若这条断言失效（例如 ④ 又去数未勾项），「没做完」会被 ④ 与 ⑦ 重复报。
+        delegated = t / "tasks_delegated" / "openspec" / "changes" / "foo"
+        _write(delegated / "tasks.md", "# Tasks\n\n- [ ] 未完成但证据由 ⑦ 判\n")
+        _write(delegated / "tasks.evidence.yaml", "version: 1\ntasks: {}\n")
+        (t / "tasks_delegated" / "repo").mkdir(parents=True, exist_ok=True)
+        try:
+            ok_d, _, _, n_del = probe_tasks(t / "tasks_delegated" / "repo")
+            if ok_d and n_del == 1:
+                results.append(("④ 委派给 ⑦", True, "有 evidence 时不再数未勾项"))
+            else:
+                results.append(
+                    ("④ 委派给 ⑦", False, f"应 PASS 且委派 1 个，实际 ok={ok_d} delegated={n_del}")
+                )
+        except Exception as e:  # noqa: BLE001
+            results.append(("④ 委派给 ⑦", False, f"抛异常：{type(e).__name__}: {e}"))
+
         # ---- ⑤ probe_proposal ----
         ok_prop = t / "prop_ok" / "openspec" / "changes" / "foo" / "proposal.md"
         _write(ok_prop, "# Proposal\n\n## Why\n\n理由。\n\n## What Changes\n\n改动。\n")
@@ -451,96 +553,112 @@ def main() -> int:
     try:
         ok, ignored = probe_gitignore()
         if ok:
-            print("[1/6] gitignore 误伤      ... OK")
+            print("[1/7] gitignore 误伤      ... OK")
         else:
             failed = True
-            print("[1/6] gitignore 误伤      ... FAIL")
+            print("[1/7] gitignore 误伤      ... FAIL")
             for item in ignored:
                 print(f"       - {item}")
     except Exception as e:  # noqa: BLE001
         failed = True
-        print("[1/6] gitignore 误伤      ... FAIL")
+        print("[1/7] gitignore 误伤      ... FAIL")
         print(f"       - 异常：{type(e).__name__}: {e}")
 
     # 探针②
     try:
         ok, detail, problems = probe_points()
         if ok:
-            print(f"[2/6] 向量点数一致        ... OK（{detail}）")
+            print(f"[2/7] 向量点数一致        ... OK（{detail}）")
         else:
             failed = True
-            print("[2/6] 向量点数一致        ... FAIL")
+            print("[2/7] 向量点数一致        ... FAIL")
             for item in problems:
                 print(f"       - {item}")
     except Exception as e:  # noqa: BLE001
         failed = True
-        print("[2/6] 向量点数一致        ... FAIL")
+        print("[2/7] 向量点数一致        ... FAIL")
         print(f"       - 异常：{type(e).__name__}: {e}")
 
     # 探针③
     try:
         ok, total, unregistered = probe_l0(ROOT)
         if ok:
-            print(f"[3/6] L0 条款映射         ... OK（{total} 条已登记）")
+            print(f"[3/7] L0 条款映射         ... OK（{total} 条已登记）")
         else:
             failed = True
-            print("[3/6] L0 条款映射         ... FAIL")
+            print("[3/7] L0 条款映射         ... FAIL")
             for item in unregistered:
                 print(f"       - {item}")
     except Exception as e:  # noqa: BLE001
         failed = True
-        print("[3/6] L0 条款映射         ... FAIL")
+        print("[3/7] L0 条款映射         ... FAIL")
         print(f"       - 异常：{type(e).__name__}: {e}")
 
     # 探针④
     try:
-        ok, total, problems = probe_tasks(ROOT)
+        ok, total, problems, delegated = probe_tasks(ROOT)
         if ok:
-            print(f"[4/6] tasks 完成度        ... OK（{total} 个在途变更均已完成）")
+            extra = f"{delegated} 个由 ⑦ 接管" if delegated else "均已完成"
+            print(f"[4/7] tasks 完成度        ... OK（{total} 个在途变更，{extra}）")
         else:
             failed = True
-            print("[4/6] tasks 完成度        ... FAIL")
+            print("[4/7] tasks 完成度        ... FAIL")
             for item in problems:
                 print(f"       - {item}")
     except Exception as e:  # noqa: BLE001
         failed = True
-        print("[4/6] tasks 完成度        ... FAIL")
+        print("[4/7] tasks 完成度        ... FAIL")
         print(f"       - 异常：{type(e).__name__}: {e}")
 
     # 探针⑤
     try:
         ok, total, problems = probe_proposal(ROOT)
         if ok:
-            print(f"[5/6] proposal 格式       ... OK（{total} 个在途变更均合规）")
+            print(f"[5/7] proposal 格式       ... OK（{total} 个在途变更均合规）")
         else:
             failed = True
-            print("[5/6] proposal 格式       ... FAIL")
+            print("[5/7] proposal 格式       ... FAIL")
             for item in problems:
                 print(f"       - {item}")
     except Exception as e:  # noqa: BLE001
         failed = True
-        print("[5/6] proposal 格式       ... FAIL")
+        print("[5/7] proposal 格式       ... FAIL")
         print(f"       - 异常：{type(e).__name__}: {e}")
 
     # 探针⑥
     try:
         ok, total, problems = probe_doc_facts(ROOT)
         if ok:
-            print(f"[6/6] 文档数字一致        ... OK（{total} 组数字与真值一致）")
+            print(f"[6/7] 文档数字一致        ... OK（{total} 组数字与真值一致）")
         else:
             failed = True
-            print("[6/6] 文档数字一致        ... FAIL")
+            print("[6/7] 文档数字一致        ... FAIL")
             for item in problems:
                 print(f"       - {item}")
         print("       （仅校验上述十组数字；文档的文字描述不在校验范围，仍靠人工）")
     except Exception as e:  # noqa: BLE001
         failed = True
-        print("[6/6] 文档数字一致        ... FAIL")
+        print("[6/7] 文档数字一致        ... FAIL")
+        print(f"       - 异常：{type(e).__name__}: {e}")
+
+    # 探针⑦
+    try:
+        ok, total, problems = probe_evidence(ROOT)
+        if ok:
+            print(f"[7/7] 证据校验            ... OK（{total} 个作用域通过）")
+        else:
+            failed = True
+            print("[7/7] 证据校验            ... FAIL")
+            for item in problems:
+                print(f"       - {item}")
+        print("       （LIE/STALE/BROKEN → FAIL；UNMAPPED 不致命，由 spec-traceability 补齐）")
+    except Exception as e:  # noqa: BLE001
+        failed = True
+        print("[7/7] 证据校验            ... FAIL")
         print(f"       - 异常：{type(e).__name__}: {e}")
 
     print(f"[check_contracts] {'FAIL' if failed else 'PASS'}")
     return 1 if failed else 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())
