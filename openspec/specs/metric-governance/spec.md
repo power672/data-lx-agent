@@ -1,7 +1,7 @@
 # 基线契约 · 指标治理（metric-governance）
 
 > 版本 v2 · 新增基线。落地 `project.md` 约束 P2（口径唯一）。
-> **status: 部分实现** —— 口径已在 `conf/meta_config*.yaml` 定义，版本/启用字段待 M0-5 落地。
+> 口径已在 `conf/meta_config*.yaml` 定义；实现状态见 `openspec/roadmap/11-进度总览.md`。
 
 ## Purpose
 指标治理 SHALL 让每个指标的口径只有一个来源、一个版本、一套证明方式，

@@ -29,7 +29,7 @@
 - **WHEN** 同一 `thread_id` 下写入重复的 `turn_no`
 - **THEN** 唯一键冲突，不会产生两条同号轮次
 
-### Requirement: 归属契约（status: 待实现 M1） [L0]
+### Requirement: 归属契约 [L0]
 归属校验 SHALL 比对 `owner_id` 与当前用户，不一致时按 404 处理而不暴露存在性。
 
 - 读取/删除必须校验 `owner_id` 与当前用户一致，否则 `404`（不返回 403，避免探测）。
