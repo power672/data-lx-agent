@@ -1,0 +1,162 @@
+# tasks.md 的证据映射。每条任务一行，编号必须与 tasks.md 一致。
+# check 类型：
+#   sql              query + expect（取单值，与 expect 比对）
+#   file_exists      path
+#   file_contains    path + contains
+#   pytest_collects  path
+#   manual           note（跳过自动校验，单独列出）
+version: 1
+change: session-ownership
+tasks:
+  "1.1":
+    check: sql
+    query: >-
+      SELECT COUNT(*) FROM information_schema.columns
+      WHERE table_schema='chat' AND table_name='conversation'
+      AND column_name='owner_id'
+    expect: 1
+  "1.2":
+    check: sql
+    query: >-
+      SELECT COUNT(*) FROM information_schema.columns
+      WHERE table_schema='chat' AND table_name='conversation'
+      AND column_name='org_path_snapshot'
+    expect: 1
+  "1.3":
+    check: file_contains
+    path: data-lx-agent/app/repositories/mysql/chat/models/conversation.py
+    contains: owner_id
+  "1.4":
+    check: file_exists
+    path: data-lx-agent/scripts/migrate_add_owner.py
+
+  "2.1":
+    check: file_exists
+    path: data-lx-agent/frontend/src/lib/apiFetch.ts
+  "2.2":
+    check: file_contains
+    path: data-lx-agent/frontend/src/hooks/useConversations.ts
+    contains: apiFetch
+  "2.3":
+    check: file_contains
+    path: data-lx-agent/frontend/src/hooks/useSSE.ts
+    contains: apiFetch
+  "2.4":
+    check: file_contains
+    path: data-lx-agent/scripts/smoke_query.py
+    contains: --token
+
+  "3.1":
+    check: file_exists
+    path: data-lx-agent/tests/test_route_auth.py
+  "3.2":
+    check: manual
+    note: 阳性对照需人工临时去掉鉴权并观察 FAIL，无法自动判定
+
+  "4.1":
+    check: file_contains
+    path: data-lx-agent/scripts/migrate_add_owner.py
+    contains: --down
+  "4.2":
+    check: manual
+    note: up → down → up 演练需人工执行并核对列数与行数
+
+  "5.1":
+    check: file_contains
+    path: data-lx-agent/app/api/routers/conversation_router.py
+    contains: get_identity
+  "5.2":
+    check: file_contains
+    path: data-lx-agent/app/api/routers/conversation_router.py
+    contains: owner_id
+  "5.3":
+    check: file_contains
+    path: data-lx-agent/tests/test_owner_scope.py
+    contains: test_get_other_404
+  "5.4":
+    check: file_contains
+    path: data-lx-agent/tests/test_owner_scope.py
+    contains: test_delete_other_404_and_survives
+  "5.5":
+    check: file_contains
+    path: data-lx-agent/tests/test_owner_scope.py
+    contains: test_query_other_thread_404
+  "5.6":
+    check: file_contains
+    path: data-lx-agent/app/repositories/mysql/chat/chat_repository.py
+    contains: owner_id
+
+  "6.1":
+    check: file_contains
+    path: data-lx-agent/app/services/query_service.py
+    contains: org_path_snapshot
+  "6.2":
+    check: file_contains
+    path: data-lx-agent/tests/test_owner_scope.py
+    contains: test_existing_null_not_claimed
+
+  "7.1":
+    check: file_exists
+    path: data-lx-agent/scripts/claim_conversations.py
+  "7.2":
+    check: file_contains
+    path: data-lx-agent/scripts/claim_conversations.py
+    contains: --all-null-to
+  "7.3":
+    check: file_contains
+    path: data-lx-agent/scripts/claim_conversations.py
+    contains: dry-run
+  "7.4":
+    check: file_contains
+    path: data-lx-agent/scripts/claim_conversations.py
+    contains: expect-owner
+  "7.5":
+    check: file_contains
+    path: data-lx-agent/scripts/claim_conversations.py
+    contains: '"--as"'
+  "7.6":
+    check: file_contains
+    path: data-lx-agent/scripts/claim_conversations.py
+    contains: outcome="claim"
+
+  "8.1":
+    check: file_contains
+    path: data-lx-agent/app/core/audit.py
+    contains: thread_owner
+  "8.2":
+    check: file_contains
+    path: data-lx-agent/app/core/audit.py
+    contains: not_owner
+  "8.3":
+    check: file_contains
+    path: data-lx-agent/tests/test_owner_scope.py
+    contains: test_get_other_404
+  "8.4":
+    check: file_contains
+    path: data-lx-agent/tests/test_owner_scope.py
+    contains: test_delete_other_404_and_survives
+
+  "9.1":
+    check: file_contains
+    path: data-lx-agent/.gitignore
+    contains: eval/results
+  "9.2":
+    check: file_contains
+    path: openspec/changes/session-ownership/design.md
+    contains: DROP COLUMN
+
+  "10.1":
+    check: manual
+    note: proposal 的 10 条验收需逐条人工跑并记录
+  "10.2":
+    check: manual
+    note: 全量评测 18/18 需跑 eval（依赖 LLM 与外网，耗时且非幂等），不作自动断言
+  "10.3":
+    check: manual
+    note: pytest_collects 只能证明「可收集」（已恒真），不能证明「全量通过」，故归人工
+  "10.4":
+    check: manual
+    note: 探针六条 + 自检需跑 check_contracts，其结果依赖库与容器状态
+  "10.5":
+    check: manual
+    note: 归档是终止动作，无法用文件存在性判定（archive 目录恒在）

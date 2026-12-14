@@ -2,6 +2,7 @@
 // 遵循 openspec/specs/sse-protocol.md 四字段契约
 
 import { useCallback, useRef, useState } from 'react';
+import { apiFetch } from '../lib/apiFetch';
 import { getThreadId, setThreadId as persistThreadId } from '../lib/session';
 import type { Message, QueryState, SSEChunk, StepItem } from '../types';
 
@@ -73,7 +74,11 @@ export function useSSE() {
     };
 
     try {
-      const response = await fetch(API_URL, {
+      // 用 apiFetch 而非 fetch：本请求需要 Authorization（M1b-3 起 /api/query 也校验身份）。
+      // 实现本来就是 fetch + ReadableStream 读流，不是 EventSource，
+      // 所以只换外层调用即可，下面的读流逻辑一行不用动——
+      // EventSource 不支持自定义 header，若当初用的是它就必须整段重写。
+      const response = await apiFetch(API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: trimmed, thread_id: threadIdRef.current }),

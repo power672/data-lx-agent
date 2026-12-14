@@ -26,7 +26,7 @@ from app.core.auth import Identity
 from app.core.context import thread_id_ctx_var
 from app.core.log import logger
 from app.repositories.es.value_es_repository import ValueEsRepository
-from app.repositories.mysql.chat.chat_repository import ChatRepository
+from app.repositories.mysql.chat.chat_repository import MISSING, ChatRepository
 from app.repositories.mysql.dw.dw_mysql_repository import DWMysqlRepository
 from app.repositories.mysql.meta.meta_mysql_repository import MetaMysqlRepository
 from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
@@ -195,11 +195,15 @@ class QueryService:
             logger.error("智能体查询异常：{}", str(e))
             error_text = str(e)
             yield _sse_data({"error": error_text})
-            # 异常结束：先审计，再落库（约束 S2：失败轮次也落库）
-            await self._audit_turn(config, identity, started_at, error_text)
-            await self._persist_turn(
-                thread_id, query, sql_text, result_rows, error_text
-            )
+            # 异常结束：先落库再审计（约束 S2：失败轮次也落库）
+            try:
+                await self._persist_turn(
+                    thread_id, query, sql_text, result_rows, error_text, identity
+                )
+            finally:
+                # 审计放在落库之后：此时新会话已存在，thread_owner 可解析。
+                # 用 finally 保证落库失败（S2 只记日志）时审计仍会写。
+                await self._audit_turn(config, identity, started_at, error_text, thread_id)
         else:
             # 正常结束（while 循环 break 后）
             # 致命错误兜底：resolve_scope / inject_scope 只写 state 不发 SSE，
@@ -220,18 +224,32 @@ class QueryService:
                 error_text = fatal
                 yield _sse_data({"error": fatal})
 
-            # 审计（在 SSE 收尾之后、落库之前）
-            await self._audit_turn(config, identity, started_at, error_text)
-
             # 流关闭后落库（约束 S2）
-            await self._persist_turn(
-                thread_id, query, sql_text, result_rows, error_text
-            )
+            try:
+                await self._persist_turn(
+                    thread_id, query, sql_text, result_rows, error_text, identity
+                )
+            finally:
+                # 审计放在落库之后：此时新会话已存在，thread_owner 可解析。
+                # 用 finally 保证落库失败（S2 只记日志）时审计仍会写。
+                await self._audit_turn(config, identity, started_at, error_text, thread_id)
 
-    async def _audit_turn(self, config, identity, started_at, error_text) -> None:
-        """按最终 state 记一条审计（M1b-1，tasks 4.1）。
+    async def _audit_turn(self, config, identity, started_at, error_text, thread_id=None) -> None:
+        """按最终 state 记一条审计（M1b-1，tasks 4.1 / M1b-3，tasks 6.2）。
 
         审计是旁路：读 state 失败或任何异常都不影响查询与落库。
+
+        M1b-3 起补两个字段：
+        - thread_id：被访问的会话标识，用来把审计行与具体会话对上
+        - thread_owner：该会话此刻的归属。**读的是库里的真实值，不是本次
+          请求的身份**——hq 访问他人会话时二者不同，写成本次身份会让
+          审计记录与事实相反，事后无法判断"谁看了谁的会话"。
+
+        调用顺序：本方法在 `_persist_turn` **之后**执行（见两处 `try/finally`），
+        因此新会话首轮也已落库、归属可解析。仍为 None 的两种情况：
+        1) 落库失败（S2 只记日志不阻断）——会话确实没写进库，无归属可言；
+        2) 落库成功但写入时未带 identity（遗留路径），owner_id 保持 NULL。
+        两者都表示"审计时库里确实没有归属"，不是漏读。
         """
         try:
             final_state = await graph.aget_state(config)
@@ -239,6 +257,8 @@ class QueryService:
         except Exception as e:  # noqa: BLE001
             logger.warning("审计读取最终状态失败（已忽略）：{}", e)
             return
+
+        thread_owner = await self._resolve_thread_owner(thread_id)
 
         ident = values.get("identity") or identity
         fatal = values.get("fatal_error")
@@ -250,7 +270,24 @@ class QueryService:
             outcome="rejected" if (fatal or error_text) else "ok",
             rejected_reason=values.get("rejected_reason") if fatal else None,
             duration_ms=int((time.perf_counter() - started_at) * 1000),
+            thread_id=thread_id,
+            thread_owner=thread_owner,
         )
+
+    async def _resolve_thread_owner(self, thread_id: str | None) -> str | None:
+        """查会话归属，供审计使用（旁路：查不到就返回 None，绝不抛出）。
+
+        MISSING 哨兵映射为 None：会话不存在时"归属"就是没有，
+        把哨兵字符串直接写进审计会让它看起来像一个用户 ID。
+        """
+        if not thread_id:
+            return None
+        try:
+            owner = await self.chat_repository.get_conversation_owner(thread_id)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("审计查询会话归属失败（已忽略）：{}", e)
+            return None
+        return None if owner == MISSING else owner
 
     async def _load_chat_history(self, thread_id: str) -> list[dict]:
         """从 chat 库读取最近 _MAX_HISTORY 轮历史（query + sql），累积为 chat_history。
@@ -266,11 +303,32 @@ class QueryService:
             logger.warning("捞取历史对话失败（忽略，按单轮处理）：{}", str(e))
             return []
 
-    async def _persist_turn(self, thread_id, query, sql, result, error):
-        """流结束后落库（约束 S4：写库失败只记日志，不阻断响应）。"""
+    async def _persist_turn(self, thread_id, query, sql, result, error, identity=None):
+        """流结束后落库（约束 S4：写库失败只记日志，不阻断响应）。
+
+        归属写入（M1b-3，tasks 6.1 / 6.2）：新会话落库时同时写入
+        owner_id 与 org_path_snapshot（创建时的辖域快照，供审计回溯）。
+
+        只对「新建的会话」生效：get_or_create_conversation 命中已存在会话时
+        不覆盖其 owner_id（见 chat_repository 同名方法），因此这里多传两个参数
+        不会把别人的会话改成自己的——它连写都不会写。
+
+        首次写入才认领，且不自动认领历史 NULL 数据：认领只发生在
+        「会话由本次请求创建」这一种情形下，任何知道 thread_id 的人
+        都无法把一条已有的无主会话占为己有。
+        """
+        owner_id = identity["user_id"] if identity else None
+        # 空列表 join 得 ""，与 None 区分："" 表示"记录了但辖域为空"，
+        # None 表示"未记录"（加列前的历史数据）。语义不可合并。
+        # 用 get(...) or [] 而非直接下标：identity 可能由测试替身注入，
+        # 不保证一定带齐字段；缺字段时退化为"未记录"比抛 TypeError 更安全。
+        org_path_snapshot = ",".join(identity.get("org_paths") or []) if identity else None
         try:
             await self.chat_repository.get_or_create_conversation(
-                thread_id, (query or "未命名会话")[:20]
+                thread_id,
+                (query or "未命名会话")[:20],
+                owner_id=owner_id,
+                org_path_snapshot=org_path_snapshot,
             )
             await self.chat_repository.add_turn(thread_id, query, sql, result, error)
             await self.chat_repository.session.commit()

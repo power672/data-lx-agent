@@ -33,12 +33,23 @@ def audit(
     outcome: str,
     rejected_reason: str | None = None,
     duration_ms: int | None = None,
+    thread_id: str | None = None,
+    thread_owner: str | None = None,
+    previous_owner: str | None = None,
 ) -> None:
     """输出一条单行 JSON 审计记录。
 
-    outcome: "ok" / "rejected"
+    outcome: "ok" / "rejected" / "claim"
     rejected_reason: no_token / invalid_token / scope_resolve_failed /
-                     inject_failed / scope_disjoint / None
+                     inject_failed / scope_disjoint / not_owner / None
+
+    M1b-3 新增 thread_id 与 thread_owner：归属决策必须可追溯——
+    事后要能回答「谁访问了谁的会话」。
+
+    outcome="claim" 是管理动作（会话认领/转移），previous_owner 记变更前的
+    归属（原本无主时为 None）。注意这三个字段**不构成合规级证据**：
+    执行者由调用方自报，且日志不落库、可被篡改。判断标准与升级触发条件见
+    openspec/changes/session-ownership/design.md §7。
     """
     try:
         record = {
@@ -50,6 +61,9 @@ def audit(
             "outcome": outcome,
             "rejected_reason": rejected_reason,
             "duration_ms": duration_ms,
+            "thread_id": thread_id,
+            "thread_owner": thread_owner,
+            "previous_owner": previous_owner,
         }
         logger.info(AUDIT_PREFIX + json.dumps(record, ensure_ascii=False))
     except Exception as e:  # noqa: BLE001

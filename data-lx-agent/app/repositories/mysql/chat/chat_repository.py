@@ -8,13 +8,16 @@
 
 import json
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.repositories.mysql.chat.models import ChatTurn, Conversation
 from app.repositories.mysql.chat.models.base import ChatBase
+
+# get_conversation_owner 的哨兵：区分「会话不存在」与「存在但无主」
+MISSING = "__missing__"
 
 
 class ChatRepository:
@@ -28,18 +31,38 @@ class ChatRepository:
         )
 
     async def get_or_create_conversation(
-        self, thread_id: str, title: str
+        self,
+        thread_id: str,
+        title: str,
+        owner_id: str | None = None,
+        org_path_snapshot: str | None = None,
     ) -> Conversation:
-        """按 thread_id 取会话；不存在则插入（title 默认首轮问题前 20 字）。"""
+        """按 thread_id 取会话；不存在则插入（title 默认首轮问题前 20 字）。
+
+        M1b-3：新建时写入 owner_id 与 org_path_snapshot。
+        **已存在的会话原样返回，不覆盖 owner_id**——否则任何知道 thread_id
+        的人都能把别人的会话认领成自己的（约束见 design.md §3）。
+        """
         conv = await self.session.get(Conversation, thread_id)
         if conv is None:
-            conv = Conversation(thread_id=thread_id, title=title)
+            conv = Conversation(
+                thread_id=thread_id,
+                title=title,
+                owner_id=owner_id,
+                org_path_snapshot=org_path_snapshot,
+            )
             self.session.add(conv)
             await self.session.flush()
         return conv
 
-    async def list_conversations(self, limit: int = 50) -> list[dict]:
-        """按 updated_at 倒序返回会话摘要（thread_id/title/updated_at/turn_count）。"""
+    async def list_conversations(
+        self, limit: int = 50, owner_id: str | None = None
+    ) -> list[dict]:
+        """按 updated_at 倒序返回会话摘要（thread_id/title/updated_at/turn_count）。
+
+        owner_id 为 None → 不过滤（hq 视角，可见全部）；
+        否则只返回该用户自己的会话。
+        """
         stmt = (
             select(
                 Conversation.thread_id,
@@ -56,8 +79,25 @@ class ChatRepository:
             .order_by(Conversation.updated_at.desc())
             .limit(limit)
         )
+        if owner_id is not None:
+            stmt = stmt.where(Conversation.owner_id == owner_id)
         result = await self.session.execute(stmt)
         return [dict(row) for row in result.mappings().fetchall()]
+
+    async def get_conversation_owner(
+        self, thread_id: str
+    ) -> str | None | Literal["__missing__"]:
+        """返回会话归属：owner_id（可能为 None）或哨兵 MISSING（会话不存在）。
+
+        用哨兵而非直接返回 None，是因为两者语义不同、后续处理也不同：
+        不存在 → 新会话，放行（首次写入会建）；
+        存在但无主 → 历史数据，非 hq 一律 404。
+        合并成一个 None 会让「新会话」被误判为「无主会话」而拒绝。
+        """
+        conv = await self.session.get(Conversation, thread_id)
+        if conv is None:
+            return MISSING
+        return conv.owner_id
 
     async def get_turns(self, thread_id: str) -> list[ChatTurn]:
         """按 turn_no 升序返回指定会话的全部轮次。"""
