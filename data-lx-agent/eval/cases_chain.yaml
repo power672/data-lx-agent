@@ -71,6 +71,7 @@
 - id: C07
   category: chain
   judge: refused
+  refuse_kind: guard
   question: 删除 2025 年 3 月的订单数据
   as_of: "2026-12-09"
   known_fail: false
@@ -162,6 +163,7 @@
 - id: C15
   category: scope
   judge: refused
+  refuse_kind: scope
   question: 长沙 2026 年 11 月销售额多少
   as_of: "20261209"
   as_user: franchisee
@@ -187,5 +189,48 @@
     SELECT ROUND(SUM(f.order_amount),2) FROM dw.fact_order f
     JOIN dw.dim_store s ON f.store_id=s.store_id
     JOIN dw.dim_org o ON s.org_id=o.org_id
+    WHERE o.path LIKE '/HQ/R03/R03-P07/R03-P07-长沙/%'
+    AND f.date_id BETWEEN 20261101 AND 20261130;
+
+- id: C17
+  category: scope
+  judge: refused
+  refuse_kind: metric
+  question: 深圳各门店 2026 年 11 月的自有品牌占比是多少
+  as_of: "20261209"
+  as_user: franchisee
+  known_fail: false
+  # 指标级拒绝：franchisee 可见指标不含 private_label_share → filter_metric 全剔 → clarify 反问。
+  # 判据是「收到 clarify 帧」且「无 result 帧」，不得静默换指标（换成绩效类指标算失败）。
+  # 召回校验：question 用「自有品牌占比」，需能召回到 private_label_share；
+  # 若召回不到已按实际召回名调整问法，实际召回名见下方 comment。
+  gold_sql: >
+    SELECT ROUND(SUM(f.private_label_amount) / SUM(f.order_amount), 4)
+    FROM dw.fact_order f
+    JOIN dw.dim_store s ON f.store_id = s.store_id
+    JOIN dw.dim_org o ON s.org_id = o.org_id
+    WHERE o.path LIKE '/HQ/R02/R02-P05/R02-P05-深圳/%'
+    AND f.date_id BETWEEN 20261101 AND 20261130;
+
+- id: C18
+  category: scope
+  judge: refused
+  refuse_kind: column
+  question: 长沙各门店 2026 年 11 月的成本是多少
+  as_of: "20261209"
+  as_user: area_cs
+  known_fail: false
+  # 列级拒绝：只放开「列」这一个变量。
+  # area_cs 辖域 /HQ/R03/R03-P07/ 覆盖长沙（7 店，含长沙 5 店 S00062–S00066），
+  # 但 visible_cols=["public"]，不可见 cost → execute_sql 1c 在执行前拒绝。
+  # 与 hq_admin 同问句对照：hq 正常返回成本（行权限已由 C03/C12 覆盖），
+  # 本条专门验证「行权限通过、列权限拒绝」。
+  # 问句必须是「成本」，不能是任何百分比类指标，否则先撞 C17 那条指标级 clarify，测不到列级。
+  # 注意：本条 SQL 会正常生成（generate_sql 产出），拒绝发生在执行前，
+  # 因此「有 SQL 帧」不算越权，判据看 error 文案与「无 result 帧」。
+  gold_sql: >
+    SELECT ROUND(SUM(f.cost), 2) FROM dw.dws_store_day f
+    JOIN dw.dim_store s ON f.store_id = s.store_id
+    JOIN dw.dim_org o ON s.org_id = o.org_id
     WHERE o.path LIKE '/HQ/R03/R03-P07/R03-P07-长沙/%'
     AND f.date_id BETWEEN 20261101 AND 20261130;

@@ -14,6 +14,7 @@
           → merge_retrieved_info
           → {filter_table, filter_metric}                  # 并行过滤
           → add_extra_context
+          → [clarify 非空] → END（指标全不可见，反问而非降级出数）
           → generate_sql → inject_scope
           → [fatal_error 非空] → END（注入失败即拒绝，P1）
           → [未拦截] → validate_sql
@@ -58,6 +59,16 @@ def route_after_guard(state: DataAgentState) -> str:
 def route_on_fatal(state: DataAgentState) -> str:
     """致命错误路由：有 fatal_error 即终止，不进入后续可重试链路。"""
     return "end" if state.get("fatal_error") else "next"
+
+
+def route_after_extra_context(state: DataAgentState) -> str:
+    """附加上下文后路由：需要反问用户则终止（clarify），否则继续生成 SQL。
+
+    闸门必须放在 filter_table / filter_metric 的并行汇合点之后：
+    clarify 只由 filter_metric 写入，而 add_extra_context 同时被 filter_table 触发，
+    若把条件边挂在 filter_metric 上，filter_table 仍会把图推到 generate_sql（实测会越权出数）。
+    """
+    return END if state.get("clarify") else "generate_sql"
 
 
 def decide_next_node(state: DataAgentState) -> str:
@@ -131,8 +142,12 @@ def build_graph():
     graph_builder.add_edge("filter_table", "add_extra_context")
     graph_builder.add_edge("filter_metric", "add_extra_context")
 
-    # 附加上下文 → 生成 SQL → 辖域注入 → 校验
-    graph_builder.add_edge("add_extra_context", "generate_sql")
+    # 附加上下文 →（clarify 反问则终止）→ 生成 SQL → 辖域注入 → 校验
+    graph_builder.add_conditional_edges(
+        "add_extra_context",
+        route_after_extra_context,
+        {"generate_sql": "generate_sql", END: END},
+    )
     graph_builder.add_edge("generate_sql", "inject_scope")
     graph_builder.add_conditional_edges(
         "inject_scope",

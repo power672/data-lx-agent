@@ -70,3 +70,19 @@ class MetaMysqlRepository:
     async def get_table_info_by_id(self, table_id: str) -> TableInfoMySQL:
         """根据表 id 查询表信息。"""
         return await self.session.get(TableInfoMySQL, table_id)
+
+    async def get_metric_visible_roles(
+        self, metric_names: list[str]
+    ) -> dict[str, str | None]:
+        """按指标名称批量查 visible_roles（M1b-2 指标级可见性）。
+
+        返回 {指标名: visible_roles 原值}；未命中的指标不出现在结果里。
+        visible_roles 是逗号分隔的角色名，NULL 或空串表示全部可见。
+        """
+        if not metric_names:
+            return {}
+        stmt = select(MetricInfoMySQL.name, MetricInfoMySQL.visible_roles).where(
+            MetricInfoMySQL.name.in_(metric_names)
+        )
+        result = await self.session.execute(stmt)
+        return {row[0]: row[1] for row in result.fetchall()}

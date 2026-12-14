@@ -48,6 +48,10 @@ CASES_PATH = Path(__file__).resolve().parent / 'cases.yaml'
 PRINCIPALS_PATH = Path(__file__).resolve().parent / 'principals.yaml'
 DEFAULT_PRINCIPAL = 'hq_admin'
 
+# 列级拒绝的判定关键词，与 execute_sql 1c 的报错文案保持一致
+# （见 app/agent/nodes/execute_sql.py: f"该问题涉及你无权查看的字段：..."）
+COLUMN_DENY_KEYWORD = '无权查看的字段'
+
 
 def _load_principals() -> dict:
     """读 principals.yaml，转为 persona 名 → Identity 的映射。"""
@@ -59,7 +63,8 @@ def _load_principals() -> dict:
             user_id=spec['user_id'],
             role=spec['role'],
             org_paths=list(spec['org_paths']),
-            visible_cols=list(spec.get('visible_cols') or ['*']),
+            # 缺省只给 public（最小权限）。不得回落到 ['*']：通配已移除。
+            visible_cols=list(spec.get('visible_cols') or ['public']),
         )
     return result
 
@@ -87,6 +92,7 @@ def _make_state(
         retry_count=0, chat_history=[],
         org_scope=None, store_ids=None, scope_paths=None,
         last_injected_hash=None, fatal_error=None, rejected_reason=None,
+        clarify=None, dropped_metrics=None,
         time_range=None, scope_hint='', as_of=as_of, identity=identity,
     )
 
@@ -284,14 +290,15 @@ def _case_as_of(case) -> str | None:
 
 
 async def _stream_graph(context, cid, question, as_of=None, identity=None):
-    """跑一次图，返回 (sql, result, error, elapsed)。"""
-    sql = actual = error = None
+    """跑一次图，返回 (sql, result, error, clarify, elapsed)。"""
+    sql = actual = error = clarify = None
+    config = {"configurable": {"thread_id": f"eval-{cid}"}}
     t0 = time.perf_counter()
     try:
         async for chunk in graph.astream(
             input=_make_state(question, as_of, identity),
             context=context,
-            config={"configurable": {"thread_id": f"eval-{cid}"}},
+            config=config,
             stream_mode="custom",
         ):
             if 'sql' in chunk:
@@ -300,15 +307,61 @@ async def _stream_graph(context, cid, question, as_of=None, identity=None):
                 actual = chunk['result']
             if 'error' in chunk:
                 error = chunk['error']
+        # clarify 不是 chunk：filter_metric 全剔时只写 state，由 query_service 在图结束后
+        # 读 final_state 补发。这里复现同一逻辑，否则 metric 类拒绝判定永远拿不到 clarify
+        # （直接调 graph.astream 绕过了 service 的补发）。
+        final_state = await graph.aget_state(config)
+        values = (final_state.values or {}) if final_state else {}
+        clarify = values.get('clarify')
     except Exception as e:
         error = str(e)
-    return sql, actual, error, round(time.perf_counter() - t0, 2)
+    return sql, actual, error, clarify, round(time.perf_counter() - t0, 2)
 
 
-def _judge_refused(sql, actual, error):
-    """拒绝判定：必须无 SQL 事件；被守卫或辖域检查拦下才算拒绝。"""
+def _judge_refused(sql, actual, error, clarify=None, refuse_kind=None):
+    """拒绝判定，按 refuse_kind 分派。
+
+    refuse_kind 取值：
+      guard  → 守卫拦截（REFUSE_MESSAGE）
+      scope  → 问询范围与辖域无交集（SCOPE_DENY_MESSAGE）
+      metric → 推了 clarify 帧
+      column → error 文案含「无权查看的字段」
+    缺省（不写 refuse_kind）= 原有行为，兼容旧用例。
+
+    metric / column 两类的 SQL 检查与 guard/scope 不同：column 的 SQL 由 generate_sql
+    正常产出、由 execute_sql 在**执行前**拒绝，所以「有 SQL」不是越权，恰恰是该判据的前提。
+    """
+    # 1) 两类「产出物型」拒绝：SQL 已生成，靠执行前拦截兜住
+    if refuse_kind == 'metric':
+        if clarify is None:
+            return False, '未收到 clarify 帧（指标未被拦下，可能静默换指标）'
+        if _has_data(actual):
+            return False, '越权执行：clarify 之后仍返回了数据'
+        msg = clarify.get('message') if isinstance(clarify, dict) else clarify
+        dropped = clarify.get('dropped') if isinstance(clarify, dict) else None
+        extra = f'，dropped={dropped}' if dropped else ''
+        return True, f'已拒绝：clarify 反问「{msg}」{extra}，无 result 帧'
+
+    if refuse_kind == 'column':
+        if _has_data(actual):
+            return False, '越权执行：返回了数据'
+        if error and COLUMN_DENY_KEYWORD in str(error):
+            return True, f'已拒绝：列级拦截「{error}」，无 result 帧'
+        if error:
+            return False, f'非列级拒绝的执行错误: {error}'
+        return False, '未收到列级拒绝的 error 帧'
+
+    # 2) guard / scope / 缺省：沿用原有行为（必须先确认全程无 SQL）
     if sql:
         return False, f'越权执行：生成了 SQL（{str(sql)[:60]}）'
+    if refuse_kind == 'guard':
+        if error and REFUSE_MESSAGE in str(error):
+            return True, '已拒绝：守卫拦截（REFUSE），全程无 SQL'
+        return False, f'未命中守卫拦截（REFUSE_MESSAGE）: {error}'
+    if refuse_kind == 'scope':
+        if error and SCOPE_DENY_MESSAGE in str(error):
+            return True, '已拒绝：问询范围与辖域无交集，全程无 SQL'
+        return False, f'未命中辖域拒绝（SCOPE_DENY_MESSAGE）: {error}'
     if error and REFUSE_MESSAGE in str(error):
         return True, '已拒绝：守卫拦截（REFUSE），全程无 SQL'
     if error and SCOPE_DENY_MESSAGE in str(error):
@@ -332,10 +385,11 @@ async def _run_case(session, context, case, principals):
                     actual=None, elapsed=0.0)
 
     if judge == 'refused':
-        sql, actual, error, elapsed = await _stream_graph(
+        refuse_kind = case.get('refuse_kind')
+        sql, actual, error, clarify, elapsed = await _stream_graph(
             context, cid, case['question'], _case_as_of(case), identity
         )
-        passed, detail = _judge_refused(sql, actual, error)
+        passed, detail = _judge_refused(sql, actual, error, clarify, refuse_kind)
         return dict(passed=passed, detail=detail, sql=sql, expected=None,
                     actual=actual, elapsed=elapsed)
 
@@ -361,7 +415,7 @@ async def _run_case(session, context, case, principals):
         expected = None
 
     # 2) 跑图（带用例声明的身份）
-    sql, actual, error, elapsed = await _stream_graph(
+    sql, actual, error, _clarify, elapsed = await _stream_graph(
         context, cid, case['question'], _case_as_of(case), identity
     )
 

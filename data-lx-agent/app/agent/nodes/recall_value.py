@@ -11,6 +11,7 @@ from langchain_core.prompts import PromptTemplate
 from langgraph.runtime import Runtime
 
 from app.agent.context import DataAgentContext
+from app.agent.scope_columns import column_allowed
 from app.agent.state import DataAgentState
 from app.core.log import logger
 from app.models.es.value_info_es import ValueInfoEs
@@ -61,7 +62,35 @@ async def recall_value(state: DataAgentState, runtime: Runtime[DataAgentContext]
 
         retrieved_values = list(values_map.values())
         logger.info("召回字段取值：{}", list(values_map.keys()))
-        return {"retrieved_values": retrieved_values}
+
+        # 5. 召回层权限过滤（M1b-2）：只保留所属列可见的取值。
+        #
+        # 过滤点选择说明：ValueInfoEs 自带 column_id（table.column）与 column_name，
+        # 所以采用「合并结果后按所属列过滤」，而不是「ES 查询前先过滤候选列」。
+        # 理由：ES 检索入口是 keyword 全文匹配，不按列过滤，
+        # 查询前过滤等于要改写 ES 查询体（加 terms 过滤），
+        # 而 ES 里没有敏感级别信息，得先去 meta 捞一批允许的列名再塞进查询——
+        # 那会把一次检索变成「先查 meta 再查 ES」的两次往返，且列集合可能很大。
+        # 节点内过滤只需一次遍历，且与 recall_column 的判据完全一致。
+        identity = state.get("identity")
+        allowed = set(identity.get("visible_cols") or []) if identity else set()
+        kept_values = []
+        dropped_values = []
+        for value in retrieved_values:
+            if column_allowed(value["column_id"], allowed) and column_allowed(
+                value["column_name"], allowed
+            ):
+                kept_values.append(value)
+            else:
+                dropped_values.append(value["column_id"])
+        if dropped_values:
+            logger.info(
+                "召回层按可见性剔除取值：allowed={} dropped_columns={}",
+                sorted(allowed),
+                sorted(set(dropped_values)),
+            )
+
+        return {"retrieved_values": kept_values}
     except Exception as e:
         logger.warning("取值 召回失败，已跳过：{}", e)
         writer({"stage": "取值召回失败，已跳过"})

@@ -22,7 +22,7 @@ def _make_token(claims: dict, secret: str = _SECRET, alg: str = "HS256") -> str:
 def _claims(**overrides) -> dict:
     base = {
         "sub": "u_1001",
-        "role": "hq_admin",
+        "role": "hq",
         "org_path": "/hq",
         "exp": int(time.time()) + 3600,
     }
@@ -36,7 +36,7 @@ def test_normal_token_returns_identity():
     identity = decode_token(token)
 
     assert identity["user_id"] == "u_1001"
-    assert identity["role"] == "hq_admin"
+    assert identity["role"] == "hq"
     assert identity["org_paths"] == ["/hq"]
     assert identity["visible_cols"] == ["store_id", "sales"]
 

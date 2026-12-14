@@ -91,6 +91,8 @@ class DataAgentState(TypedDict):
     fatal_error: Optional[str]                  # 致命错误：鉴权/辖域/注入失败，不可重试、不可清除
     rejected_reason: Optional[str]              # 拒绝原因分类（审计用）：no_token / invalid_token /
                                                 # scope_resolve_failed / inject_failed / scope_disjoint
+    clarify: Optional[str]                      # 需要反问用户时的文案（非错误，M1b-2）
+    dropped_metrics: Optional[list[str]]        # 因角色不可见而被剔除的指标名（M1b-2）
 
 
 def format_chat_history(chat_history: list[dict]) -> str:

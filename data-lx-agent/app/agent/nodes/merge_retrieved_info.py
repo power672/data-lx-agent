@@ -7,6 +7,7 @@
 from langgraph.runtime import Runtime
 
 from app.agent.context import DataAgentContext
+from app.agent.scope_columns import column_allowed
 from app.agent.state import (
     ColumnInfoState,
     DataAgentState,
@@ -123,6 +124,30 @@ async def merge_retrieved_info(state: DataAgentState, runtime: Runtime[DataAgent
 
     # 6. 转 MetricInfoState 列表
     metric_infos = [convert_metric_info_from_qdrant_to_state(m) for m in retrieved_metrics]
+
+    # 7. 末道过滤（M1b-2）：不可见列不得进入 add_extra_context → generate_sql 的 prompt
+    #
+    # 为什么必须在这里再做一次：本节点有两条「绕过 recall_column」的补列路径——
+    #   ① 第 1 步根据 metric.relevant_columns 从 meta 补入列
+    #   ② 第 4 步补入每表的主键/外键（column_info 里 role=primary_key/foreign_key）
+    # 这两处补进来的列没经过召回层过滤。若此处不再拦，不可见列会直接进 prompt。
+    identity = state.get("identity")
+    allowed = set(identity.get("visible_cols") or []) if identity else set()
+    dropped_columns: list[str] = []
+    for table_info in table_infos:
+        kept_columns = []
+        for column in table_info["columns"]:
+            if column_allowed(column["name"], allowed):
+                kept_columns.append(column)
+            else:
+                dropped_columns.append(column["name"])
+        table_info["columns"] = kept_columns
+    if dropped_columns:
+        logger.info(
+            "合并层按可见性剔除列：allowed={} dropped={}",
+            sorted(allowed),
+            sorted(set(dropped_columns)),
+        )
 
     logger.info("合并召回信息：{} 张表，{} 个指标", len(table_infos), len(metric_infos))
     return {"table_infos": table_infos, "metric_infos": metric_infos}

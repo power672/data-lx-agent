@@ -44,6 +44,35 @@ def _sse_data(obj) -> str:
     return f"data: {json.dumps(obj, ensure_ascii=False, default=str)}\n\n"
 
 
+def _clarify_payload(values: dict | None, error_text: str | None = None):
+    """从最终 state 里取出 clarify，拼成待推送的帧 payload；无则返回 None。
+
+    抽成独立函数的理由：「推帧代码存在且行为正确」需要能被单测直接观测。
+    原先这段逻辑内联在 async 生成器里，只能通过跑完整个图来验证，
+    等于只验证了「state 里有值」，没验证「真的把这个帧推出去了」。
+
+    三种情况不推 clarify 帧：
+    - state 里没有 clarify
+    - 有 fatal_error（致命错误优先，走 error 帧）
+    - 流里已经出现过 error（错误已上报，不再追加反问误导用户）
+    """
+    if not values:
+        return None
+    clarify = values.get("clarify")
+    if not clarify:
+        return None
+    if values.get("fatal_error") is not None:
+        return None
+    if error_text is not None:
+        return None
+    return {
+        "clarify": {
+            "message": clarify,
+            "dropped": values.get("dropped_metrics") or [],
+        }
+    }
+
+
 def _build_state(
     query: str,
     chat_history: list[dict],
@@ -72,6 +101,8 @@ def _build_state(
         last_injected_hash=None,
         fatal_error=None,
         rejected_reason=None,
+        clarify=None,
+        dropped_metrics=None,
         time_range=None,
         scope_hint="",
         as_of=as_of,
@@ -174,7 +205,17 @@ class QueryService:
             # 致命错误兜底：resolve_scope / inject_scope 只写 state 不发 SSE，
             # 这里读最终状态补发一次 error 事件（不推 result）。
             final_state = await graph.aget_state(config)
-            fatal = (final_state.values or {}).get("fatal_error") if final_state else None
+            values = (final_state.values or {}) if final_state else {}
+
+            fatal = values.get("fatal_error")
+
+            # 反问兜底（M1b-2 指标级）：filter_metric 全被剔时只写 clarify，
+            # 图在此终止、不发 result；这里补发 clarify 帧（不推 error、不推 result）。
+            # 判定条件已抽到 _clarify_payload，单测见 tests/test_clarify_push.py
+            clarify_frame = _clarify_payload(values, error_text)
+            if clarify_frame is not None:
+                yield _sse_data(clarify_frame)
+
             if fatal and error_text is None:
                 error_text = fatal
                 yield _sse_data({"error": fatal})

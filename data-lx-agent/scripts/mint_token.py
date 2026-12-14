@@ -3,7 +3,7 @@
 
 两种用法：
     uv run python scripts/mint_token.py --persona region_east
-    uv run python scripts/mint_token.py --role admin --org /HQ/
+    uv run python scripts/mint_token.py --role hq --org /HQ/
 
 不连库、不写文件：只读 eval/principals.yaml（persona 模式）与本地配置，
 把 token 打到 stdout。默认有效期 24 小时。
@@ -23,6 +23,9 @@ import yaml
 from app.conf.app_config import app_config
 
 PRINCIPALS_PATH = Path(__file__).resolve().parents[1] / "eval" / "principals.yaml"
+
+# 缺省可见级别（最小权限）；通配 "*" 已在 M1b-2 移除
+PUBLIC_LEVEL = "public"
 
 
 def _load_persona(name: str) -> dict:
@@ -46,7 +49,10 @@ def _parse_orgs(raw: str) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="签发开发用 JWT")
     parser.add_argument("--persona", help="从 eval/principals.yaml 取身份，如 region_east")
-    parser.add_argument("--role", help="手动模式：角色名，如 admin")
+    parser.add_argument(
+        "--role",
+        help="手动模式：角色名，取值 hq / region / area / supervisor / store / franchisee",
+    )
     parser.add_argument(
         "--org",
         action="append",
@@ -54,6 +60,10 @@ def main() -> int:
         help="手动模式：组织路径，可逗号分隔或重复传，如 /HQ/ 或 /HQ/R01/,/HQ/R02/",
     )
     parser.add_argument("--user", help="手动模式：user_id，缺省 dev-<role>")
+    parser.add_argument(
+        "--cols",
+        help="手动模式：允许的敏感级别，逗号分隔，如 public,cost；缺省 public",
+    )
     parser.add_argument("--hours", type=int, default=24, help="有效期小时数，默认 24")
     args = parser.parse_args()
 
@@ -67,14 +77,16 @@ def main() -> int:
         user_id = spec["user_id"]
         role = spec["role"]
         org_paths = list(spec["org_paths"])
-        cols = list(spec.get("visible_cols") or ["*"])
+        # 缺省只给 public（最小权限）。不得回落到 ["*"]：通配已在 M1b-2 移除。
+        cols = list(spec.get("visible_cols") or [PUBLIC_LEVEL])
     else:
         org_paths = [p for raw in args.org for p in _parse_orgs(raw)]
         if not org_paths:
             raise SystemExit("手动模式必须至少给一个 --org")
         user_id = args.user or f"dev-{args.role}"
         role = args.role
-        cols = ["*"]
+        # 手动模式：--cols 缺省 public，需要看成本时显式传 --cols public,cost
+        cols = _parse_orgs(args.cols) if args.cols else [PUBLIC_LEVEL]
 
     secret = app_config.auth.jwt_secret
     if not secret:

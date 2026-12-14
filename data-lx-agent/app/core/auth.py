@@ -18,6 +18,10 @@ from app.core.log import logger
 # 开发默认密钥（仅 APP_ENV=dev 允许使用）
 DEV_DEFAULT_SECRET = "dev-only-secret-change-me-32bytes-min"
 
+# 缺省可见级别（token 里没带 cols 时使用）。只给 public 是最小权限。
+# 不 import scope_columns.PUBLIC 是为了保持本模块零业务依赖（见模块 docstring）。
+PUBLIC_LEVEL = "public"
+
 
 class Identity(TypedDict):
     """当前请求身份。"""
@@ -96,7 +100,11 @@ def decode_token(token: str) -> Identity:
     org_paths = [org_path] if isinstance(org_path, str) else list(org_path)
 
     cols = payload.get("cols")
-    visible_cols = ["*"] if cols is None else ([cols] if isinstance(cols, str) else list(cols))
+    # 缺省 cols → 只给 public（最小权限）。不得回落到 ["*"]：
+    # 通配已在 M1b-2 移除，["*"] 会让所有列都判定为不可见（含 public），语义错乱。
+    visible_cols = [PUBLIC_LEVEL] if cols is None else (
+        [cols] if isinstance(cols, str) else list(cols)
+    )
 
     return Identity(
         user_id=str(payload["sub"]),
