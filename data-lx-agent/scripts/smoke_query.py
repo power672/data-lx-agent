@@ -62,7 +62,7 @@ def _resolve_token(cli_token: str | None) -> str | None:
     return cli_token or os.getenv("SMOKE_TOKEN") or None
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="走真实 /api/query 链路的冒烟脚本")
     parser.add_argument("query", help="问句")
     parser.add_argument("thread_id", help="会话标识")
@@ -71,7 +71,7 @@ def main() -> int:
         default=None,
         help="JWT；缺省读环境变量 SMOKE_TOKEN。用 scripts/mint_token.py 签发",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     token = _resolve_token(args.token)
     if not token:

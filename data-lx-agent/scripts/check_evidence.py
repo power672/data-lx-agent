@@ -385,13 +385,13 @@ def run_specs() -> int:
 # ─────────────────────────── 入口 ───────────────────────────
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="统一证据校验：任务打勾是否属实 / 需求是否有验证映射"
     )
     parser.add_argument("--change", metavar="ID", help="校验某个在途变更的任务证据")
     parser.add_argument("--specs", action="store_true", help="校验基线的需求映射")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if not args.change and not args.specs:
         parser.print_help()

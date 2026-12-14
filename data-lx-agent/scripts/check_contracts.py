@@ -32,11 +32,14 @@ from app.conf.app_config import app_config  # noqa: E402
 REPO = ROOT.parent
 
 # L0 条款 → 验证器映射（键：<能力>#<标题片段>，宽松匹配：标题含片段即命中）
+# 注意：本表的值是**人写的说明**，probe_l0 只校验键是否登记，
+# 不校验值是否属实。2026-12-14 已发生一次：归属契约实现后
+# 本表仍写「待实现（M1）」。结构性修法见 roadmap/11 待升级项「状态表」。
 L0_MAP = {
     "sql-security#四道防线": "eval C07 + 单测",
     "sse-protocol#核心字段": "eval 全量 + 前端解析",
     "query-api#鉴权契约": "单测 test_auth(7) + 越权用例 C14/C15/C16",
-    "conversation-storage#归属契约": "待实现（M1）",
+    "conversation-storage#归属契约": "单测 test_owner_scope(14) + test_route_auth(3) + 404 语义实测",
     "org-scope-auth#行级": "13 条护栏 + 越权 C14/C16 + 注入后 EXPLAIN",
     "retrieval-contract#三路缺一不可": "eval C04 + 停 ES 人工验证（L2）",
     "metric-governance#唯一来源": "check_meta_yaml（停用指标不入向量库）",
@@ -284,6 +287,35 @@ def _count_probes() -> int:
     return len(re.findall(r"^def probe_", me.read_text(encoding="utf-8"), flags=re.MULTILINE))
 
 
+def _count_tests(root: Path) -> int:
+    """跑 `pytest --collect-only -q` 取用例数（「N tests collected」那行）。
+
+    为什么真的去收集而不是数 `def test_`：
+    parametrize 会让一个函数展开成多条用例，数函数会少算。收集数是 pytest
+    自己的口径，也是「单测 N 条」这句话唯一说得清的真值。
+
+    代价：约 2–3 秒（要 import 整个 app 包）。可接受——这个数字今年漂了
+    3 次（14→94→102），再让它免检才是真贵。
+
+    失败处理：返回 -1 而不是抛异常。拿不到真值时，调用方会把「注释里的数字
+    ≠ -1」判成 FAIL，而不是静默通过——宁可报错也不假装一致。
+    """
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-m", "pytest", "--collect-only", "-q", "tests/"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=180,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return -1
+    m = re.search(r"(\d+) tests? collected", proc.stdout)
+    return int(m.group(1)) if m else -1
+
+
 _CN_DIGITS = {
     "零": 0, "一": 1, "二": 2, "三": 3, "四": 4,
     "五": 5, "六": 6, "七": 7, "八": 8, "九": 9,
@@ -306,11 +338,17 @@ def _to_int(token: str) -> int:
     return _CN_DIGITS[token]
 
 
-def probe_doc_facts(root: Path | None = None) -> tuple[bool, int, list[str]]:
+def probe_doc_facts(
+    root: Path | None = None, n_tests_override: int | None = None
+) -> tuple[bool, int, list[str]]:
     """探针⑥：AGENTS.md / README.md 的关键数字是否与真值一致。
 
     每组数字的正则必须恰好命中 1 处：命中 0 处说明句式被改，
     命中多处说明重复表述，两者都按失败处理（无法判定该信哪个）。
+
+    n_tests_override：仅供自检注入。自检在临时目录里造假仓库，那里没有可收集
+    的测试用例，真跑 pytest 只会得到 0；故由夹具显式声明「单测条数」的真值，
+    否则合规样本永远 FAIL。生产路径（override=None）始终真跑 pytest。
     """
     root = root if root is not None else ROOT
     specs = root.parent / "openspec" / "specs"
@@ -321,6 +359,7 @@ def probe_doc_facts(root: Path | None = None) -> tuple[bool, int, list[str]]:
     n_specs = len([p for p in specs.iterdir() if p.is_dir()])
     n_changes = len([p for p in archive.iterdir() if p.is_dir()])
     n_probes = _count_probes()
+    n_tests = n_tests_override if n_tests_override is not None else _count_tests(root)
 
     checks = [
         ("AGENTS.md", "节点数", r"(\d+) 个节点", n_nodes),
@@ -328,16 +367,31 @@ def probe_doc_facts(root: Path | None = None) -> tuple[bool, int, list[str]]:
         ("AGENTS.md", "基线数", r"(\d+) 份基线", n_specs),
         ("AGENTS.md", "变更数", r"(\d+) 个变更", n_changes),
         ("AGENTS.md", "探针条数", r"check_contracts\.py[ \t]*([0-9一二三四五六七八九十]+)[ \t]*条", n_probes),
+        # 单测条数：今年已漂 3 次（14→94→102），纳入探针后不再免检。
+        # 真值取自 pytest --collect-only（含 parametrize 展开）。
+        ("AGENTS.md", "单测条数", r"# 守卫单测（(\d+) 条）", n_tests),
         ("README.md", "节点数", r"LangGraph（(\d+) 节点）", n_nodes),
         ("README.md", "护栏用例数", r"(\d+) 条护栏用例", n_cases),
         # roadmap/README 的数字都锚定到表格行或标题行，避免宽泛匹配多处命中
         ("openspec/roadmap/README.md", "归档变更数", r"## 二、迭代时间线（(\d+) 个归档变更）", n_changes),
         ("openspec/roadmap/README.md", "节点数", r"\| 节点 \| (\d+) 个 \|", n_nodes),
         ("openspec/roadmap/README.md", "护栏数", r"\| 评测 \| (\d+) 条护栏 \d+/\d+ \|", n_cases),
+        # roadmap/11 的「最近归档」也写了一遍归档数，此前无守护：
+        # 2026-12-14 归档 housekeeping 时它停在 32，两处都改了才对上。
+        # 同一真值副本越多，越要一起纳入，否则改漏一处反而更难发现。
+        ("openspec/roadmap/11-进度总览.md", "最近归档数", r"共 (\d+) 个。完整时间线见", n_changes),
     ]
 
     problems = []
     for rel_path, label, pattern, expect in checks:
+        if expect < 0:
+            # 真值取不到（pytest 收集失败/超时）。不静默放过：这正是
+            # 「字段无人解析就会说谎」的场景，宁可报错也不假装一致。
+            problems.append(
+                f"{rel_path} {label} 真值无法确定（pytest --collect-only 收集失败），"
+                f"无法校验注释里的数字是否属实"
+            )
+            continue
         text = (root.parent / rel_path).read_text(encoding="utf-8")
         hits = re.findall(pattern, text)
         if len(hits) != 1:
@@ -370,6 +424,11 @@ def _pad(s: str, width: int) -> str:
 
 # 自检实际覆盖的探针；新增 probe_xxx 却没写自检时，覆盖率检查会红
 SELFTEST_ANCHORS = ("probe_l0", "probe_tasks", "probe_proposal", "probe_doc_facts")
+
+# 自检夹具里「单测条数」的声明值。夹具在临时目录里伪造仓库，那里没有可收集的
+# 用例，真跑 pytest 只会得到 0；因此由夹具自己声明真值，经 n_tests_override
+# 注入。生产路径始终真跑 pytest --collect-only。
+_FIXTURE_N_TESTS = 2
 
 # 依赖真实环境（git 状态、Qdrant、MySQL），无法用临时目录造假
 # probe_evidence：以 subprocess 跑 check_evidence.py，其路径解析锚定真实仓库根
@@ -406,14 +465,14 @@ def run_self_test() -> int:
 
     results: list[tuple[str, bool, str]] = []
 
-    def _check(name: str, fn, good_root: Path, bad_root: Path) -> None:
+    def _check(name: str, fn, good_root: Path, bad_root: Path, **kwargs) -> None:
         try:
-            good_ok = fn(good_root)[0]
+            good_ok = fn(good_root, **kwargs)[0]
         except Exception as e:  # noqa: BLE001
             results.append((name, False, f"合规样本抛异常：{type(e).__name__}: {e}"))
             return
         try:
-            bad_ok = fn(bad_root)[0]
+            bad_ok = fn(bad_root, **kwargs)[0]
         except Exception as e:  # noqa: BLE001
             results.append((name, False, f"违规样本抛异常：{type(e).__name__}: {e}"))
             return
@@ -507,7 +566,8 @@ def run_self_test() -> int:
             _write(
                 base / "AGENTS.md",
                 f"{agents_nodes} 个节点\n3 条护栏\n1 份基线\n0 个变更\n"
-                f"scripts/check_contracts.py {_count_probes()} 条\n",
+                f"scripts/check_contracts.py {_count_probes()} 条\n"
+                f"# 守卫单测（{_FIXTURE_N_TESTS} 条）\n",
             )
             _write(base / "README.md", "LangGraph（2 节点）\n3 条护栏用例\n")
             _write(
@@ -516,11 +576,22 @@ def run_self_test() -> int:
                 "| 节点 | 2 个 |\n"
                 "| 评测 | 3 条护栏 3/3 |\n",
             )
+            # roadmap/11 的「最近归档」：夹具的 archive 目录是空的，真值 0。
+            _write(
+                base / "openspec" / "roadmap" / "11-进度总览.md",
+                "见 `openspec/changes/archive/`，共 0 个。完整时间线见 `README.md` §二。\n",
+            )
             return repo
 
         good_repo = _build_doc_tree(t / "doc_ok", "2")
         bad_repo = _build_doc_tree(t / "doc_bad", "3")
-        _check("⑥ 文档数字一致", probe_doc_facts, good_repo, bad_repo)
+        _check(
+            "⑥ 文档数字一致",
+            probe_doc_facts,
+            good_repo,
+            bad_repo,
+            n_tests_override=_FIXTURE_N_TESTS,
+        )
 
     failed = False
     for name, ok, detail in results:
@@ -543,8 +614,10 @@ def run_self_test() -> int:
     return 1 if failed else 0
 
 
-def main() -> int:
-    if "--self-test" in sys.argv:
+def main(argv: list[str] | None = None) -> int:
+    # argv 由 tools.py 透传；直接运行脚本时回落到 sys.argv[1:]
+    cli = list(sys.argv[1:] if argv is None else argv)
+    if "--self-test" in cli:
         return run_self_test()
 
     failed = False
@@ -635,7 +708,9 @@ def main() -> int:
             print("[6/7] 文档数字一致        ... FAIL")
             for item in problems:
                 print(f"       - {item}")
-        print("       （仅校验上述十组数字；文档的文字描述不在校验范围，仍靠人工）")
+        print(
+            f"       （仅校验上述 {total} 组数字；文档的文字描述不在校验范围，仍靠人工）"
+        )
     except Exception as e:  # noqa: BLE001
         failed = True
         print("[6/7] 文档数字一致        ... FAIL")

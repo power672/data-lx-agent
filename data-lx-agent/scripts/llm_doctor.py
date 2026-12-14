@@ -21,6 +21,7 @@
   这里额外做一次脱敏兜底（见 _scrub）。
 """
 
+import argparse
 import sys
 import time
 from pathlib import Path
@@ -58,7 +59,15 @@ def _scrub(text: str, key: str) -> str:
     return text.replace(key, "<已隐去>")
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    # 本脚本无可配置项，但仍建 argparse：否则 `--help` 会被当成普通参数
+    # 忽略并直接执行诊断（退出码 1），tools.py doctor --help 就会假失败。
+    parser = argparse.ArgumentParser(
+        description="模型端点体检：打印 profile/model/base_url/key 长度/连通性/延迟",
+        epilog="退出码：0 连通；1 缺 key、不达或异常。绝不打印 key 值。",
+    )
+    parser.parse_args(argv)
+
     llm_cfg = app_config.llm
     base_url = llm_cfg.base_url or ""
     key = llm_cfg.api_key or ""

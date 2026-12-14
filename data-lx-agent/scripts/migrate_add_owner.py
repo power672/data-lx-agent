@@ -251,7 +251,7 @@ async def rollback(dry_run: bool = False) -> int:
         await engine.dispose()
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="chat.conversation 增删 owner_id / org_path_snapshot 与 idx_owner（幂等）"
     )
@@ -273,7 +273,7 @@ def main() -> int:
         action="store_true",
         help="回退：逆序删除 idx_owner 与两列（幂等）",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if args.down:
         return asyncio.run(rollback(dry_run=args.dry_run))

@@ -46,7 +46,7 @@ def _parse_orgs(raw: str) -> list[str]:
     return [p.strip() for p in raw.split(",") if p.strip()]
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="签发开发用 JWT")
     parser.add_argument("--persona", help="从 eval/principals.yaml 取身份，如 region_east")
     parser.add_argument(
@@ -65,7 +65,7 @@ def main() -> int:
         help="手动模式：允许的敏感级别，逗号分隔，如 public,cost；缺省 public",
     )
     parser.add_argument("--hours", type=int, default=24, help="有效期小时数，默认 24")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if args.persona and (args.role or args.org):
         raise SystemExit("--persona 与 --role/--org 不能同时使用")

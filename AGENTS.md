@@ -40,9 +40,9 @@ propose（写变更）→ 人工 review → apply（逐任务实现 + 验收）�
 ## 验证命令
 ```powershell
 cd data-lx-agent
-uv run python -m pytest tests/ -q                                       # 守卫单测（94 条）
+uv run python -m pytest tests/ -q                                       # 守卫单测（102 条）
 uv run python scripts/check_contracts.py                                # 契约探针（7 条）
-uv run python scripts/check_contracts.py --self-test                   # 探针自检（4 条）
+uv run python scripts/check_contracts.py --self-test                   # 探针自检（5 条 + 覆盖率）
 uv run python scripts/mint_token.py --persona region_east             # 签发开发 token
 uv run python app/scripts/check_graph_manifest.py                       # 节点契约一致
 uv run --env-file .env python scripts/llm_doctor.py                     # 确认当前模型端点
@@ -52,6 +52,27 @@ uv run --env-file .env python eval/run_eval.py --file eval/cases_chain.yaml
 uv run --env-file .env python scripts/smoke_query.py
 cd frontend; npm run build
 ```
+
+### 运维脚本（统一入口）
+
+```powershell
+uv run python scripts/tools.py --help          # 列出全部子命令
+```
+
+| 子命令 | 用途 | 常用参数 |
+|---|---|---|
+| `claim` | 认领会话归属 | `--thread X --user U --as A`；转移加 `--expect-owner` |
+| `migrate` | 表结构迁移 | `--dry-run`；回退 `--down` |
+| `evidence` | 任务/需求证据校验 | `--change <id>` / `--specs` |
+| `doctor` | 模型端点诊断 | 无 |
+| `meta` | 元数据配置校验 | 无 |
+| `contracts` | 七条契约探针 | `--self-test` |
+| `token` | 签发开发用 JWT | `--persona <name>` |
+| `smoke` | 真实链路冒烟 | `--token` / `--query` |
+
+`tools.py` 只是分发器，不搬业务逻辑：每个子命令把剩余参数透传给原脚本的
+`main(argv)`，原脚本仍可单独运行。新增脚本时须在 `SUBCOMMANDS` 登记，
+否则 `tests/test_tools_cli.py::test_all_scripts_registered` 会失败。
 
 ## 目录速查
 openspec/            规格（project.md / config.yaml / specs / changes）
@@ -69,7 +90,7 @@ data-lx-agent/frontend/  React + Echarts
   单测不调模型，仅评测与冒烟受影响。
 - **规范**：9 份基线（Requirement/Scenario 结构），openspec validate --specs 9 passed
 - **探针**：scripts/check_contracts.py 七条
-- **已归档**：32 个变更，最近为 `session-ownership`（会话归属）、`scope-l1`（列级 + 指标级）、`retire-status-markers`（清除状态标记）
+- **已归档**：33 个变更，最近为 `housekeeping`（文档与探针审计修复）、`session-ownership`（会话归属）、`scope-l1`（列级 + 指标级）
 - **进行中**：无
 - **下一步**：三步曲 ② 性质测试 → ③ AccessPlan 单点判决；之后进 ⑥ 提能力
 - **历史评测集**（已作废，勿作基线）：cases.yaml 26 条 100%、cases-hard.yaml 20 条 80.0%

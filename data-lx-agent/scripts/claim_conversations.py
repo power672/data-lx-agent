@@ -273,7 +273,7 @@ async def claim_all_null(user: str, dry_run: bool, as_user: str) -> int:
         await engine.dispose()
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="把无主会话（owner_id IS NULL）归给指定用户；只改 owner_id，不新建会话"
     )
@@ -308,7 +308,7 @@ def main() -> int:
         action="store_true",
         help="只打印将要认领的 thread_id，不执行 UPDATE、不写审计",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     # --all-null-to 带了自己的用户名参数，与 --user 重复；两者必须一致，
     # 否则调用方以为自己指定了 A，实际归给了 B。
