@@ -5,7 +5,7 @@ NL2SQL + RAG 智能数据问答系统 —— 用户用自然语言提问，系�
 ## 项目概述
 
 - **核心能力**：自然语言 → SQL（NL2SQL）+ 元数据检索（RAG）
-- **技术栈**：FastAPI + SQLAlchemy + Qdrant + Elasticsearch + LangChain/LangGraph + DeepSeek
+- **技术栈**：FastAPI + SQLAlchemy + Qdrant + Elasticsearch + LangChain/LangGraph + LLM（OpenAI 兼容接口）
 - **Embedding**：BAAI/bge-large-zh-v1.5（本地加载，维度 1024）
 
 ## 目录结构
@@ -39,11 +39,13 @@ data-lx-agent/
 
 ## 启动前准备
 
-DeepSeek API Key 通过环境变量读取（不写入配置文件），任选一种方式设置：
+LLM 走 OpenAI 兼容接口，端点与模型名通过环境变量读取（不写入配置文件），任选一种方式设置：
 
 ```powershell
 # 方式一：PowerShell 环境变量（当前会话生效）
-$env:DEEPSEEK_API_KEY="sk-..."
+$env:LLM_API_KEY="sk-..."
+$env:LLM_BASE_URL="https://<兼容地址>/v1"   # 留空则走 langchain 推断
+$env:LLM_MODEL="<模型名>"
 ```
 
 ```bash
@@ -54,6 +56,26 @@ uv run --env-file .env python main.py
 > 若 PowerShell 中文报错显示乱码，先执行 `chcp 65001`，或临时设置 `$env:PYTHONUTF8="1"`。
 > 环境变量必须在启动进程前设置；进程内再改无效（配置在 import 时已解析）。
 > .env 用记事本或 Set-Content -Encoding utf8 写；不要用 -Encoding ascii 写含中文的内容。
+
+### 前端如何拿到 token
+
+前端没有登录页，接口鉴权（M1b-3 起 `/api/query` 与三个会话接口都要求身份）
+通过 `VITE_DEV_TOKEN` 获取 token。先签一个：
+
+```bash
+uv run python scripts/mint_token.py --persona hq_admin
+```
+
+把它写进 `data-lx-agent/frontend/.env.local`：
+
+```bash
+# data-lx-agent/frontend/.env.local
+VITE_DEV_TOKEN=<用 mint_token 签的 token>
+```
+
+运行期也可在浏览器控制台临时换人（优先级低于 `VITE_DEV_TOKEN`）：
+`localStorage.setItem('token', '<另一个 token>')`。
+两者都没有时接口返回 401，控制台会打印 `[apiFetch] 401：token 缺失或失效`。
 
 ## 快速开始
 
