@@ -7,6 +7,8 @@
 > 与 `roadmap/15-AI协作失效模式.md` 的分工：
 > **15 记经验（长留）、本文件记待办（做完即删）。**
 > 不要把复盘总结写进这里，也不要往 15 里塞待办。
+> 与 `roadmap/11-进度总览.md` §「待升级项与触发条件」的分工：
+> **那边记「什么时候必须做」，本文件记「按什么顺序做」。**
 
 ## 一、这批问题是什么
 
@@ -109,21 +111,39 @@ gold_sql 从未被执行。
 
 ### 批次 B · 粒度元数据 + 扇出检测
 
-- [ ] **B1** `meta.column_info` 加两列：`is_unique`(tinyint)、`grain`(varchar)
-验收：`SHOW COLUMNS FROM meta.column_info` 含这两列
-- [ ] **B2** 标注 14 张链式表的主键与唯一键
-验收：`SELECT COUNT(*) FROM meta.column_info WHERE is_unique=1` > 0
-- [ ] **B3** 标注每张表的 grain 描述（如「门店×月」「日」「订单行」）
-验收：14 张表全部有非空 grain
+> **为什么不写进 `meta.column_info`**：`meta_knowledge_service.build()`
+> 每次都会 `truncate_all()` 再从 dw 的 information_schema 重建
+> `column_info` / `table_info` / `metric_info`。
+> 人手标注的粒度与唯一键会在下一次重建时被清空。
+> **配置文件是"声明"，数据库表是"缓存"——声明不能放缓存里。**
+
+- [ ] **B1** 新建 `data-lx-agent/conf/grain.yaml`，
+14 张链式表各一条，含 `grain`（一行代表什么）与 `unique`（唯一键）
+说明：粒度与唯一键是**人声明的语义**，不是从 information_schema 能推断的，
+故放配置文件；不要写进 `meta.column_info`（见本节开头引用块）
+- [ ] **B2** 填写 14 张表的 `unique`（复合键用列表）
+验收：`SELECT COUNT(*) FROM information_schema.columns` 的每张表都能对上
+- [ ] **B3** 填写 14 张表的 `grain` 描述
+验收：每张表的 grain 能一句话说清"一行是什么"
 - [ ] **B4** 新建 `app/agent/fanout_guard.py`：
-解析 SQL 的 JOIN，对每个连接键查右表 `is_unique`；
-非唯一 → 返回警告（含表名、键名、grain 差异说明）
-验收：对 C13 的 SQL 返回警告；对正确写法返回空
+解析 SQL 的每个 JOIN，取右表与连接键，
+查 `conf/grain.yaml` 中右表的 `unique` 列表；
+连接键不在 `unique` 里（或只是复合键的一部分）→ 返回扇出警告
+（含表名、键名、两表 grain 说明）
+右表未在 `grain.yaml` 声明 → 同样警告（未知不等于安全）
+验收：① 对 C13 的 SQL 返回警告
+      ② 对正确写法返回空
+      ③ 对一张未在 grain.yaml 声明的表做 JOIN → 返回警告
+      （三条都要有，③ 缺了那个分支就会写了但从不执行）
 - [ ] **B5** 接入 `validate_sql`：扇出警告时**拒绝执行**并给出可读原因
 验收：在图中问「今年销售额多少」，被拒绝；
 错误文案含「dim_date」「粒度」「扇出」三者
 
 ### 批次 C · 门禁按契约实现
+
+> **C4 必须在 B 之后，或在 C5 之后。**
+> 移除 `passed >= total - 1` 后，C13 的扇出错误（17/18）会让每次评测都 FAIL。
+> 先做 B 能拦住它；或先做 C5 把它记入 quarantine。
 
 - [ ] **C1** `run_eval.py` 增加 `--runs N`（默认 1）
 验收：`--runs 3` 跑三轮，每轮输出独立的 passed/total
@@ -160,12 +180,21 @@ gold_sql 从未被执行。
 ```
 A（已完成）
 ↓
-B（扇出检测）──┬──→ D（schema 根治，可延后）
-↓           │
-C（门禁契约）──┘
+B1–B3  声明粒度（conf/grain.yaml）
+↓
+B4–B5  扇出检测接入 validate_sql
+↓
+C5  C13 进 quarantine ──┐
+↓                     │
+C4  移除容忍逻辑 ←───────┘（C4 必须在 B5 或 C5 之后）
+↓
+D（可选）
 ```
 
-先做 B（能立刻拦住 C13 这类 SQL），再做 C（让门禁不再放行真失败）；
+**顺序约束的由来**：C4 移除 `passed >= total - 1` 之后，C13 的扇出错误
+（17/18）会让每次评测都 FAIL。B5 已能拦住该 SQL，或 C5 已把它记入
+quarantine——两条路任选其一先走，C4 才不会把门禁变成永久红灯。
+
 D 是根治手段但可延后——B 已经能挡住症状，D 只是让模型不再写出这种 SQL。
 
 ## 五、待定
@@ -201,11 +230,18 @@ dim_product        grain=SKU         unique=product_id
 对 SQL 里每个 JOIN：
   右表 = join.right
   连接键 = ON 条件中属于右表的列
-  查 meta.column_info: 右表.连接键 的 is_unique
-  若 is_unique = 0 → 扇出警告，附两表 grain 说明
-  若该列是复合唯一键的一部分但 ON 未含全部成员
-    → 同样警告（部分匹配 = 不唯一）
+  查 conf/grain.yaml: 右表.unique
+  若 连接键 ⊄ 右表.unique
+    → 扇出警告，附两表 grain 说明
+  若 右表 未在 grain.yaml 中声明
+    → 同样警告（未声明的表不能假定唯一）
+复合键特例：右表.unique = [a, b] 时，
+  ON 只含 a → 非唯一 → 警告
+  ON 同时含 a 与 b → 唯一 → 放行
 ```
+
+> 判定只读 `conf/grain.yaml`，不查 `meta.column_info`——
+> 后者每次重建都会被 truncate（见批次 B 开头的引用块）。
 
 ### 已知的合法例外
 
