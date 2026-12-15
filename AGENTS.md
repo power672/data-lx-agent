@@ -40,16 +40,17 @@ propose（写变更）→ 人工 review → apply（逐任务实现 + 验收）�
 ## 验证命令
 ```powershell
 cd data-lx-agent
-uv run python -m pytest tests/ -q                                       # 守卫单测（102 条）
+uv run python -m pytest tests/ -q                                       # 守卫单测（106 条）
 uv run python scripts/check_contracts.py                                # 契约探针（7 条）
-uv run python scripts/check_contracts.py --self-test                   # 探针自检（5 条 + 覆盖率）
+uv run python scripts/check_contracts.py --self-test                   # 探针自检（6 条 + 覆盖率）
 uv run python scripts/mint_token.py --persona region_east             # 签发开发 token
 uv run python app/scripts/check_graph_manifest.py                       # 节点契约一致
 uv run --env-file .env python scripts/llm_doctor.py                     # 确认当前模型端点
 # 评测（当前基线：18 条）
 uv run --env-file .env python eval/run_eval.py --file eval/cases_chain.yaml
-# 冒烟
-uv run --env-file .env python scripts/smoke_query.py
+# 冒烟（需 token + 两个位置参数）
+uv run python scripts/mint_token.py --persona hq_admin     # 取输出的 TOKEN
+uv run --env-file .env python scripts/smoke_query.py "2026 年 11 月全国销售额是多少" smoke-1 --token <TOKEN>
 cd frontend; npm run build
 ```
 
@@ -69,7 +70,7 @@ uv run python scripts/tools.py --help          # 列出全部子命令
 | `contracts` | 七条契约探针 | `--self-test` |
 | `properties` | 权限性质测试（注入恒等 / 辖域封闭 / 敏感列） | `--self-test` / `--only` |
 | `token` | 签发开发用 JWT | `--persona <name>` |
-| `smoke` | 真实链路冒烟 | `--token` / `--query` |
+| `smoke` | 真实链路冒烟 | `<query> <thread_id>`；可选 `--token` |
 
 `tools.py` 只是分发器，不搬业务逻辑：每个子命令把剩余参数透传给原脚本的
 `main(argv)`，原脚本仍可单独运行。新增脚本时须在 `SUBCOMMANDS` 登记，

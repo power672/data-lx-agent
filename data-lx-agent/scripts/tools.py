@@ -77,11 +77,17 @@ def _dispatch(command: str, argv: list[str]) -> int:
     """import 对应模块并调用它的 main(argv)。"""
     import importlib
 
+    # 契约：登记为 is_async 的脚本，main 必须接受 argv。
+    # 否则 `tools.py <sub> --help` 会 TypeError（曾因 async 分支
+    # 不传 argv 而静默丢弃 --help，见 fix-cli-params）。
+    # 该契约由 tests/test_tools_cli.py::test_subcommand_main_signatures 守护。
     module_name, _help, is_async = SUBCOMMANDS[command]
     module = importlib.import_module(module_name)
     if is_async:
-        # async main 不接受 argv（它是无参的校验器），用 asyncio.run 包一层即可
-        return asyncio.run(module.main())
+        # async main 的签名是 main(argv)，argparse 在协程里同步执行，
+        # 故用 asyncio.run 包一层。必须把 argv 透传进去，否则子命令的
+        # --help 会被丢掉、直接跑一遍校验（曾经如此）。
+        return asyncio.run(module.main(argv))
     return module.main(argv)
 
 

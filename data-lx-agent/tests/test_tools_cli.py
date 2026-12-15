@@ -8,6 +8,7 @@
 （见 roadmap/13 第 14 条判据）。
 """
 
+import inspect
 import subprocess
 import sys
 from pathlib import Path
@@ -86,3 +87,69 @@ def test_all_scripts_registered(tools):
         module for module in registered if not (SCRIPTS_DIR / f"{module}.py").is_file()
     )
     assert not missing_files, f"SUBCOMMANDS 登记了不存在的脚本：{missing_files}"
+
+
+def test_subcommand_main_signatures(tools):
+    """契约：每个子命令的 main 都必须接受 argv；async 的还必须是协程函数。
+
+    dispatcher 两条分支都调 `fn(argv)`——sync 分支 `module.main(argv)`，
+    async 分支 `asyncio.run(module.main(argv))`。所以「main 接受 argv」
+    不是可选项，是分发器能工作的前提。
+
+    这条把隐性契约变成显性断言。它防的是两种具体故障：
+    - `async def main()`（无参）：`tools.py <sub> --help` 抛
+      TypeError: main() takes 0 positional arguments
+    - sync `def main()`（无参）：--help 被静默丢弃，改为直接跑一遍业务
+      （fix-cli-params 之前的 check_meta_yaml.py 就是这种）
+
+    不测「参数名必须是 argv」——dispatcher 是位置传参，名字无所谓。
+    真正要紧的是「能收下这一个位置参数」，故只断言参数个数与可调用性。
+    """
+    problems = []
+    for name, (module_name, _help, is_async) in tools.SUBCOMMANDS.items():
+        try:
+            module = __import__(module_name)
+        except Exception as exc:  # noqa: BLE001 - 导入失败要报出具体子命令
+            problems.append(f"{name}: 导入 {module_name} 失败：{exc!r}")
+            continue
+
+        fn = getattr(module, "main", None)
+        if fn is None:
+            problems.append(f"{name}: {module_name} 没有 main")
+            continue
+        if not callable(fn):
+            problems.append(f"{name}: {module_name}.main 不可调用")
+            continue
+
+        try:
+            params = inspect.signature(fn).parameters
+        except (TypeError, ValueError) as exc:  # pragma: no cover - 内建函数不会有
+            problems.append(f"{name}: 无法读取 {module_name}.main 签名：{exc!r}")
+            continue
+
+        positional = [
+            p
+            for p in params.values()
+            if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+        ]
+        if not positional:
+            problems.append(
+                f"{name}: {module_name}.main 不接受位置参数"
+                f"（签名 {inspect.signature(fn)}），dispatcher 传 argv 会 TypeError"
+            )
+
+        actual_async = inspect.iscoroutinefunction(fn)
+        if is_async and not actual_async:
+            problems.append(
+                f"{name}: SUBCOMMANDS 登记 is_async=True，但 {module_name}.main "
+                "不是 async 函数（asyncio.run 会拿到 int 而非协程）"
+            )
+        if not is_async and actual_async:
+            problems.append(
+                f"{name}: SUBCOMMANDS 登记 is_async=False，但 {module_name}.main "
+                "是 async 函数（dispatcher 会直接把协程当返回值）"
+            )
+
+    assert not problems, "以下子命令的 main 签名与 dispatcher 契约不符：\n  " + "\n  ".join(
+        problems
+    )

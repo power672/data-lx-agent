@@ -9,6 +9,7 @@
 退出码：0 = 全部通过；1 = 存在缺失项或计数不符。
 """
 
+import argparse
 import asyncio
 import sys
 from pathlib import Path
@@ -55,7 +56,16 @@ async def fetch_schema(database: str) -> dict[str, set[str]]:
         await engine.dispose()
 
 
-async def main() -> int:
+async def main(argv: list[str] | None = None) -> int:
+    # 只为让 `--help` 生效：本脚本不接受任何选项，但需要一个 parser 才能
+    # 响应 -h/--help。没有它时，`tools.py meta --help` 会被静默丢弃、
+    # 转而直接跑一遍校验——用户要看用法却拿到校验结果。
+    parser = argparse.ArgumentParser(
+        prog="check_meta_yaml.py",
+        description="元数据 YAML 与 dw 表结构一致性校验（无参数）",
+    )
+    parser.parse_args(argv)
+
     data = load_yaml()
     tables = data.get("tables") or []
     metrics = data.get("metrics") or []
@@ -117,4 +127,4 @@ async def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(asyncio.run(main()))
+    raise SystemExit(asyncio.run(main(sys.argv[1:])))

@@ -277,8 +277,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="把无主会话（owner_id IS NULL）归给指定用户；只改 owner_id，不新建会话"
     )
-    # 必填 --user：与 --all-null-to 里的用户名统一，避免两种写法
-    parser.add_argument("--user", required=True, help="归属用户 ID（如 u-admin）")
+    # --user 必填性随模式变化：单条模式必须知道归属人；批量模式的归属人
+    # 已由 --all-null-to 给出，--user 可省（两者同时给出时仍须一致）。
+    parser.add_argument("--user", help="归属用户 ID（如 u-admin）")
 
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--thread", help="单条：指定 thread_id")
@@ -310,10 +311,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    # --thread 是单条模式，归属人只能来自 --user，缺了就无法确定归给谁。
+    if args.thread is not None and not args.user:
+        parser.error("--thread 模式必须给 --user")
+
     # --all-null-to 带了自己的用户名参数，与 --user 重复；两者必须一致，
     # 否则调用方以为自己指定了 A，实际归给了 B。
     if args.all_null_to is not None:
-        if args.all_null_to != args.user:
+        if args.user is not None and args.all_null_to != args.user:
             print(
                 f"错误：--all-null-to {args.all_null_to} 与 --user {args.user} 不一致。\n"
                 "  两者都表示归属用户，请写成同一个值（--all-null-to 的值仅用于语义清晰）。"
@@ -325,7 +330,10 @@ def main(argv: list[str] | None = None) -> int:
                 "  批量模式只碰 owner_id IS NULL 的会话，「全是 NULL」本身就是前置条件。"
             )
             return 2
-        return asyncio.run(claim_all_null(args.user, args.dry_run, args.as_user))
+        # 批量模式未给 --user 时，归属人取 --all-null-to 的值。
+        return asyncio.run(
+            claim_all_null(args.all_null_to, args.dry_run, args.as_user)
+        )
 
     return asyncio.run(
         claim_single(args.user, args.thread, args.expect_owner, args.dry_run, args.as_user)
