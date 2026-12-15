@@ -145,22 +145,23 @@ gold_sql 从未被执行。
 
 ### 批次 C · 门禁按契约实现
 
+> 批次 C 的实际形态与原始描述有出入：C3/C5/C6 均采用 `known_fail`
+> 而非新建 `quarantine.yaml`。原因是 `known_fail` 已实现"不计准确率 +
+> 报告单列 + 不进退出码"，再建一套就是同一件事两个机制。
+
 > **C4 必须在 B 之后，或在 C5 之后。**
 > 移除 `passed >= total - 1` 后，C13 的扇出错误（17/18）会让每次评测都 FAIL。
 > 先做 B 能拦住它；或先做 C5 把它记入 quarantine。
 
-- [ ] **C1** `run_eval.py` 增加 `--runs N`（默认 1）
-验收：`--runs 3` 跑三轮，每轮输出独立的 passed/total
-- [ ] **C2** 判定改为「N 轮中 ≥ ceil(N/2) 轮通过」
-验收：构造一条"第 1 轮错、第 2/3 轮对"的用例 → 判 PASS 并标记 flaky
-- [ ] **C3** 建立 `eval/quarantine.yaml`：记录已知 flaky 用例、原因、发现日期
-验收：文件存在，schema 为 `- id / reason / since / owner`
-- [ ] **C4** 移除 `passed >= total - 1` 容忍逻辑
-验收：17/18 时 exit 1（当前是 0）
-- [ ] **C5** C13 记入 quarantine（批次 B 落地前它会被反复判错）
-验收：quarantine 含 C13，reason 写明「dim_date 月键 JOIN 扇出」
-- [ ] **C6** quarantine 中的用例不计入准确率，但**必须打印**
-验收：报告里单独一行「quarantine: C13（原因…）」
+- [x] **C1** `--runs N`（默认 1）—— 已落地；`max(1, runs)` 兜底，防止 `range(0)` 导致静默 exit 0
+- [x] **C2** 三轮 ≥2 —— 已落地；`flaky = passed and n_pass < runs`
+- [x] **C3** 隔离机制 —— **未新建 quarantine.yaml**，改用已有 `known_fail`
++ `known_fail_reason` / `since` / `review_by`，由测试强制填写
+- [x] **C4** 移除容忍逻辑 —— 已由 `gate-contract` 落地为 `passed != total`
+（不是"改成 0 容忍"，是"非 known_fail 用例必须全过"）
+- [x] **C5** C13 隔离 —— 已由 `gate-contract` 落地为 `known_fail: true`
++ reason / since / review_by（2027-03-15），**未新建 quarantine 文件**
+- [x] **C6** 隔离项不计准确率且必须打印 —— 已落地（复用 `known_fail` 的既有行为）
 
 ### 批次 D · Schema 层根治（优先级最低）
 

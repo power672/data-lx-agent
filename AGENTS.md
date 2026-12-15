@@ -40,7 +40,7 @@ propose（写变更）→ 人工 review → apply（逐任务实现 + 验收）�
 ## 验证命令
 ```powershell
 cd data-lx-agent
-uv run python -m pytest tests/ -q                                       # 守卫单测（119 条）
+uv run python -m pytest tests/ -q                                       # 守卫单测（136 条）
 uv run python scripts/check_contracts.py                                # 契约探针（7 条）
 uv run python scripts/check_contracts.py --self-test                   # 探针自检（6 条 + 覆盖率）
 uv run python scripts/mint_token.py --persona region_east             # 签发开发 token
@@ -92,7 +92,7 @@ data-lx-agent/frontend/  React + Echarts
   单测不调模型，仅评测与冒烟受影响。
 - **规范**：9 份基线（Requirement/Scenario 结构），openspec validate --specs 9 passed
 - **探针**：scripts/check_contracts.py 七条
-- **已归档**：36 个变更，最近为 `grain-metadata`（粒度声明与扇出检测）、`fix-cli-params`（修正 CLI 文档与参数）、`scope-property-tests`（权限性质测试）
+- **已归档**：38 个变更，最近为 `judge-normalize`（判据归一化与复核期限）、`gate-contract`（门禁契约）、`grain-metadata`（粒度声明与扇出检测）
 - **进行中**：无
 - **下一步**：三步曲 ③ AccessPlan 单点判决；之后进 ⑥ 提能力
   （② 性质测试已由 `scope-property-tests` 落地：注入恒等 / 辖域封闭 / 敏感列）

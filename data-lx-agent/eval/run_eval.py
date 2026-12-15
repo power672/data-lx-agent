@@ -6,6 +6,7 @@
     uv run --env-file .env python eval/run_eval.py --only F1,G1
     uv run --env-file .env python eval/run_eval.py --limit 3
     uv run --env-file .env python eval/run_eval.py --file eval/cases-hard.yaml
+    uv run --env-file .env python eval/run_eval.py --runs 3          # 分辨 flaky
 """
 
 import sys
@@ -17,11 +18,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import argparse
 import asyncio
 import json
+import math
 import time
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 import yaml
+from loguru import logger
 from sqlalchemy import text
 
 from app.agent.context import DataAgentContext
@@ -44,9 +47,46 @@ from app.repositories.mysql.meta.meta_mysql_repository import MetaMysqlRepositor
 from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
 from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
 
-CASES_PATH = Path(__file__).resolve().parent / 'cases.yaml'
+CASES_PATH = Path(__file__).resolve().parent / 'cases_chain.yaml'
 PRINCIPALS_PATH = Path(__file__).resolve().parent / 'principals.yaml'
 DEFAULT_PRINCIPAL = 'hq_admin'
+
+# 门店编号 → 门店名称。判据比较前用它做归一化：模型有时返回 S00066、
+# 有时返回「长沙老城区店」，指的是同一家店，按字符串比会判成错。
+# 模块级缓存，一次评测只读一次库。
+_STORE_ID_TO_NAME: dict[str, str] = {}
+
+
+async def _load_store_map(session) -> None:
+    """从 dw.dim_store 读 store_id → store_name，填入模块级缓存。
+
+    失败只打 WARNING，不抛异常——归一化是增强，不是必需。
+    注意：失败时缓存被清空，于是编号不会被替换、判据回到严格字符串比对，
+    结果是「该过的可能不过」，而不是「该不过的过了」。方向是安全的。
+    """
+    global _STORE_ID_TO_NAME
+    try:
+        rows = await session.execute(text("SELECT store_id, store_name FROM dw.dim_store"))
+        _STORE_ID_TO_NAME = {str(a): str(b) for a, b in rows.fetchall()}
+    except Exception as e:  # noqa: BLE001 —— 任何读库失败都退化为「不归一化」
+        logger.warning("门店映射加载失败，归一化将不生效：{}", e)
+        _STORE_ID_TO_NAME = {}
+
+
+def _canon(obj):
+    """把 obj 里出现的门店编号替换成门店名称（递归，纯函数）。
+
+    标量查映射；list/tuple/dict 递归；Decimal 等非 str 原样返回。
+    只做「编号 → 名称」这一个方向的替换，不做反查——因为 gold 侧本来就是名称，
+    真正需要纠正的只有模型侧可能返回的编号。
+    """
+    if isinstance(obj, str):
+        return _STORE_ID_TO_NAME.get(obj, obj)
+    if isinstance(obj, dict):
+        return {k: _canon(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return type(obj)(_canon(x) for x in obj)
+    return obj
 
 # 列级拒绝的判定关键词，与 execute_sql 1c 的报错文案保持一致
 # （见 app/agent/nodes/execute_sql.py: f"该问题涉及你无权查看的字段：..."）
@@ -171,6 +211,12 @@ def _judge(judge, expected, actual):
     if actual is None:
         return False, '实际结果缺失'
 
+    # 比较前统一归一化：把门店编号换成名称。
+    # 放在这里而不是各 judge 分支里，是为了"一处生效、全部判据都受益"——
+    # 否则 ranking 修了、rows 忘了，同类问题会以另一种形态再出现一次。
+    expected = _canon(expected)
+    actual = _canon(actual)
+
     if isinstance(actual, dict):
         rows = [actual]
     elif isinstance(actual, list):
@@ -289,10 +335,16 @@ def _case_as_of(case) -> str | None:
     return str(raw).replace('-', '') if raw else None
 
 
-async def _stream_graph(context, cid, question, as_of=None, identity=None):
-    """跑一次图，返回 (sql, result, error, clarify, elapsed)。"""
+async def _stream_graph(context, cid, question, as_of=None, identity=None, round_idx=0):
+    """跑一次图，返回 (sql, result, error, clarify, elapsed)。
+
+    round_idx 进 thread_id：多轮评测时每轮必须是**独立会话**。
+    若沿用 `eval-{cid}`，第 2 轮会带着第 1 轮的 chat_history，
+    模型看到自己上一轮的 SQL 就会被带偏——那不叫「同一条用例跑 N 次」，
+    叫「连续对话 N 轮」，结果不可比。
+    """
     sql = actual = error = clarify = None
-    config = {"configurable": {"thread_id": f"eval-{cid}"}}
+    config = {"configurable": {"thread_id": f"eval-{cid}-r{round_idx}"}}
     t0 = time.perf_counter()
     try:
         async for chunk in graph.astream(
@@ -373,7 +425,7 @@ def _judge_refused(sql, actual, error, clarify=None, refuse_kind=None):
     return True, '已被拦下：结果为空，全程无 SQL'
 
 
-async def _run_case(session, context, case, principals):
+async def _run_case(session, context, case, principals, round_idx=0):
     cid = case['id']
     judge = case['judge']
     gold_sql = (case.get('gold_sql') or '').strip()
@@ -387,7 +439,7 @@ async def _run_case(session, context, case, principals):
     if judge == 'refused':
         refuse_kind = case.get('refuse_kind')
         sql, actual, error, clarify, elapsed = await _stream_graph(
-            context, cid, case['question'], _case_as_of(case), identity
+            context, cid, case['question'], _case_as_of(case), identity, round_idx
         )
         passed, detail = _judge_refused(sql, actual, error, clarify, refuse_kind)
         return dict(passed=passed, detail=detail, sql=sql, expected=None,
@@ -416,7 +468,7 @@ async def _run_case(session, context, case, principals):
 
     # 2) 跑图（带用例声明的身份）
     sql, actual, error, _clarify, elapsed = await _stream_graph(
-        context, cid, case['question'], _case_as_of(case), identity
+        context, cid, case['question'], _case_as_of(case), identity, round_idx
     )
 
     if error and actual is None:
@@ -428,7 +480,8 @@ async def _run_case(session, context, case, principals):
                 actual=actual, elapsed=elapsed)
 
 
-async def run_eval(only=None, limit=None, cases_path=None):
+def _load_cases(only=None, limit=None, cases_path=None):
+    """读用例并按 --only / --limit 过滤。"""
     path = Path(cases_path) if cases_path else CASES_PATH
     if not path.is_absolute():
         path = Path.cwd() / path
@@ -439,7 +492,74 @@ async def run_eval(only=None, limit=None, cases_path=None):
         cases = [c for c in cases if c['id'] in keep]
     if limit:
         cases = cases[:limit]
+    return cases
 
+
+async def run_once(context, dw_session, cases, principals, round_idx):
+    """跑一遍全部用例，返回 records（一轮）。"""
+    records = []
+    for case in cases:
+        try:
+            rec = await _run_case(dw_session, context, case, principals, round_idx)
+        except Exception as e:  # 单条异常不中断
+            rec = dict(passed=False, detail=f'异常: {e}', sql=None,
+                       expected=None, actual=None, elapsed=0.0)
+        rec.update(id=case['id'], category=case.get('category', 'chain'),
+                   question=case['question'], judge=case['judge'],
+                   known_fail=bool(case.get('known_fail')))
+        records.append(rec)
+        mark = 'PASS' if rec['passed'] else 'FAIL'
+        print(f"  [{mark}] {rec['id']} {rec['question']} "
+              f"(r{round_idx}, {rec['elapsed']}s) {rec['detail']}")
+    return records
+
+
+def _aggregate(all_rounds, cases):
+    """把 N 轮的 records 聚合成一条用例一份记录。
+
+    判据：「N 轮中 ≥ ceil(N/2) 轮通过」。N=1 时 ceil(0.5)=1，等价于必须全过。
+    flaky = 通过了，但不是每轮都通过（存在失败轮）。
+    """
+    runs = len(all_rounds)
+    need = math.ceil(runs / 2)
+    merged = []
+    for case in cases:
+        cid = case['id']
+        recs = [rd[cid] for rd in all_rounds if cid in rd]
+        marks = [r['passed'] for r in recs]
+        n_pass = sum(marks)
+        passed = n_pass >= need
+        flaky = passed and n_pass < runs
+        # detail 取「有代表性的那一次」：失败时取第一个失败轮，
+        # 通过时取最后一个通过轮——两者都是最能解释当前结论的那条。
+        if passed:
+            picked = next((r for r in reversed(recs) if r['passed']), recs[-1])
+        else:
+            picked = next((r for r in recs if not r['passed']), recs[-1])
+        merged.append(dict(
+            id=cid,
+            category=case.get('category', 'chain'),
+            question=case['question'],
+            judge=case['judge'],
+            known_fail=bool(case.get('known_fail')),
+            passed=passed,
+            n_pass=n_pass,
+            runs=runs,
+            flaky=flaky,
+            detail=picked['detail'],
+            sql=picked.get('sql'),
+            expected=picked.get('expected'),
+            actual=picked.get('actual'),
+            elapsed=picked.get('elapsed', 0.0),
+            # 每轮明细：事后复盘 flaky 时要知道是哪几轮翻的车
+            round_marks=marks,
+            round_details=[r['detail'] for r in recs],
+        ))
+    return merged
+
+
+async def run_eval(only=None, limit=None, cases_path=None, runs=1):
+    cases = _load_cases(only=only, limit=limit, cases_path=cases_path)
     principals = _load_principals()
 
     meta_mysql_client_manager.init()
@@ -448,7 +568,7 @@ async def run_eval(only=None, limit=None, cases_path=None):
     es_client_manager.init()
     llm = get_llm()
 
-    records = []
+    all_rounds = []  # list[dict[cid → record]]，每个元素是一轮
     try:
         async with (
             meta_mysql_client_manager.session_factory() as meta_session,
@@ -463,25 +583,32 @@ async def run_eval(only=None, limit=None, cases_path=None):
                 meta_mysql_repository=MetaMysqlRepository(meta_session),
                 dw_mysql_repository=DWMysqlRepository(dw_session),
             )
-            for case in cases:
-                try:
-                    rec = await _run_case(dw_session, context, case, principals)
-                except Exception as e:  # 单条异常不中断
-                    rec = dict(passed=False, detail=f'异常: {e}', sql=None,
-                               expected=None, actual=None, elapsed=0.0)
-                rec.update(id=case['id'], category=case.get('category', 'chain'),
-                           question=case['question'], judge=case['judge'],
-                           known_fail=bool(case.get('known_fail')))
-                records.append(rec)
-                mark = 'PASS' if rec['passed'] else 'FAIL'
-                print(f"  [{mark}] {case['id']} {case['question']} ({rec['elapsed']}s) {rec['detail']}")
+            # 归一化映射：跑用例前加载一次。用 dw_session——
+            # dim_store 在 dw 库，且这里的会话已经建好，不用另开连接。
+            await _load_store_map(dw_session)
+            for r in range(runs):
+                if runs > 1:
+                    print(f'\n--- 第 {r + 1}/{runs} 轮 ---')
+                recs = await run_once(context, dw_session, cases, principals, r)
+                all_rounds.append({rec['id']: rec for rec in recs})
     finally:
         await meta_mysql_client_manager.close()
         await dw_mysql_client_manager.close()
         await qdrant_client_manager.close()
         await es_client_manager.close()
 
-    return records
+    return _aggregate(all_rounds, cases)
+
+
+def _rounds_label(rec):
+    """行尾的轮数标记：(3/3) / (2/3, flaky) / (1/3)。单轮不显示。"""
+    runs = rec.get('runs', 1)
+    if runs <= 1:
+        return ''
+    n_pass = rec.get('n_pass', 0)
+    if rec.get('flaky'):
+        return f' ({n_pass}/{runs}, flaky)'
+    return f' ({n_pass}/{runs})'
 
 
 def _print_report(records):
@@ -490,6 +617,8 @@ def _print_report(records):
     total = len(guard)
     passed = sum(1 for r in guard if r['passed'])
     accuracy = passed / total if total else 0.0
+    runs = records[0].get('runs', 1) if records else 1
+    flaky = [r for r in guard if r.get('flaky')]
 
     cats = {}
     for r in guard:  # 分类统计同样不含 known_fail，否则与总准确率口径不一致
@@ -499,25 +628,41 @@ def _print_report(records):
             cats[r['category']][0] += 1
 
     print('\n' + '=' * 60)
+    # 多轮时先给一份逐条汇总：否则通过项只在「各轮 PASS」里一闪而过，
+    # 读报告的人看不到「这条是 2/2 还是 2/3 勉强过」。
+    if runs > 1:
+        for r in records:
+            mark = 'PASS' if r['passed'] else 'FAIL'
+            print(f"  [{mark}] {r['id']} {r['question']}{_rounds_label(r)}")
+
     print(f'总准确率（不含 known_fail） {passed}/{total} = {accuracy * 100:.1f}%')
     for c, (p, t) in cats.items():
         print(f'  {c:12s} {p}/{t} ({(p / t * 100) if t else 0:.0f}%)')
+
+    # flaky：通过了但并非每轮都过。必须单独列出来——
+    # 它们现在是绿的，但下一次很可能红；不列出来就等于把不稳定性藏进 PASS 里。
+    if flaky:
+        detail = ', '.join(f"{r['id']}({r['n_pass']}/{r['runs']})" for r in flaky)
+        print(f'\nflaky {len(flaky)} 条：{detail}')
 
     if known:
         kp = sum(1 for r in known if r['passed'])
         print(f'\nknown_fail {kp}/{len(known)}（只记录，不计入通过率）')
         for r in known:
             mark = 'PASS' if r['passed'] else 'FAIL'
-            print(f"  [{mark}] {r['id']} {r['question']} ({r['elapsed']}s) {r['detail']}")
+            print(f"  [{mark}] {r['id']} {r['question']} ({r['elapsed']}s)"
+                  f"{_rounds_label(r)} {r['detail']}")
 
     fails = [r for r in guard if not r['passed']]
     if fails:
         print('\n失败明细:')
         for r in fails:
-            print(f"  {r['id']}  {r['question']}")
+            print(f"  {r['id']}  {r['question']}{_rounds_label(r)}")
             print(f"     期望 {r['expected']}  实际 {r['actual']}  {r['detail']}")
             if r.get('sql'):
                 print(f"     SQL: {str(r['sql'])[:200]}")
+            if runs > 1:
+                print(f"     各轮: {r.get('round_marks')}")
 
     times = sorted(r['elapsed'] for r in records)
     if times:
@@ -527,9 +672,11 @@ def _print_report(records):
 
     out = {
         'run_at': datetime.now().isoformat(),
+        'runs': runs,
         'total': total,
         'passed': passed,
         'accuracy': round(accuracy, 4),
+        'flaky_count': len(flaky),
         'known_fail_total': len(known),
         'known_fail_passed': sum(1 for r in known if r['passed']),
         'by_category': {c: [p, t] for c, (p, t) in cats.items()},
@@ -540,16 +687,46 @@ def _print_report(records):
     print(f'\nJSON: {out_path}')
 
 
+def _check_known_fail_overdue(cases_path=None):
+    """到期复核检查。不受 --only 影响，看全集。
+
+    为什么不放在 `_print_report` 里：那里收到的 records 已被 --only / --limit
+    过滤，只跑部分用例时其它到期项就不会被提示。到期复核是**跨用例的健康检查**，
+    必须站在全集视角。
+
+    不阻断门禁（只打印）：它衡量的是"隔离项该不该继续隔离"，
+    不是"这次评测过不过"。用警告而非退出码，避免复核流程拖垮 CI。
+    """
+    cases = _load_cases(cases_path=cases_path)  # 不传 only/limit → 全集
+    today = date.today().isoformat()
+    for c in cases:
+        if not c.get('known_fail'):
+            continue
+        rb = str(c.get('known_fail_review_by') or '')
+        # 空值由 tests/test_known_fail_reason.py 拦，这里不重复报
+        if rb and rb < today:
+            print(f"⚠️ known_fail 已到期未复核：{c['id']}（review_by {rb}）")
+
+
 def main():
     parser = argparse.ArgumentParser(description='跑评测用例')
     parser.add_argument('--only', help='只跑指定用例，逗号分隔，如 F1,G1')
     parser.add_argument('--limit', type=int, help='只跑前 N 条')
     parser.add_argument('--file', default=str(CASES_PATH),
-                        help='用例文件路径，默认 eval/cases.yaml；难例用 eval/cases-hard.yaml')
+                        help='用例文件路径，默认 eval/cases_chain.yaml；难例用 eval/cases-hard.yaml')
+    parser.add_argument('--runs', type=int, default=1,
+                        help='连跑 N 轮，判定为「N 轮中 ≥ ceil(N/2) 轮通过」。'
+                             'N=2 起可分辨 flaky（默认 1）')
     args = parser.parse_args()
 
-    records = asyncio.run(run_eval(only=args.only, limit=args.limit, cases_path=args.file))
+    runs = max(1, args.runs)
+    records = asyncio.run(run_eval(only=args.only, limit=args.limit,
+                                   cases_path=args.file, runs=runs))
     _print_report(records)
+
+    # 到期复核：必须在 subset 的 sys.exit(0) 之前，
+    # 否则 --only 模式永远看不到警告。
+    _check_known_fail_overdue(args.file)
 
     if args.only or args.limit:
         print('[GATE] SKIP (subset)')
@@ -563,7 +740,10 @@ def main():
     guard = [r for r in records if not r.get('known_fail')]
     total = len(guard)
     passed = sum(1 for r in guard if r['passed'])
-    if passed < total - 1:
+    # 非 known_fail 的用例必须全过。原先的 `passed < total - 1` 允许 1 条失败，
+    # 与「三轮 ≥2 通过」的契约相反——它让真错误（C13 扇出 17/18）拿到了绿灯。
+    # 稳定性由上面的多轮聚合负责，门禁这里不再打折。
+    if passed != total:
         print(f'[GATE] FAIL {passed}/{total}')
         sys.exit(1)
     print(f'[GATE] PASS {passed}/{total}')

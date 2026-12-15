@@ -62,7 +62,7 @@
 
 ---
 
-## 二、迭代时间线（36 个归档变更）
+## 二、迭代时间线（38 个归档变更）
 
 ### 阶段一：2026-12-05 · 初建期（16 个）
 
@@ -94,7 +94,7 @@
 `baseline-consistency`（eval 退出码、recall 异常隔离、5 条探针）、
 `openspec-compliance`（9 份基线改写为 Requirement/Scenario，`archive` 可用）
 
-### 阶段四：2026-12-11 ~ 12-15 · 工具治理与权限加固（12 个）
+### 阶段四：2026-12-11 ~ 12-15 · 工具治理与权限加固（14 个）
 
 把"靠人"的地方变成"靠机器"：
 
@@ -109,7 +109,9 @@
 `housekeeping`（文档与探针审计修复）、
 `scope-property-tests`（权限性质测试：注入恒等 / 辖域封闭 / 敏感列）、
 `fix-cli-params`（修正冒烟命令与 claim 参数）、
-`grain-metadata`（粒度与唯一键声明，扇出检测接入 validate_sql）
+`grain-metadata`（粒度与唯一键声明，扇出检测接入 validate_sql）、
+`gate-contract`（门禁契约：--runs N / 三轮≥2 / 移除容忍）、
+`judge-normalize`（判据归一化：门店编号→名称、known_fail 复核期限）
 
 ---
 
