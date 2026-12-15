@@ -92,7 +92,7 @@ data-lx-agent/frontend/  React + Echarts
   单测不调模型，仅评测与冒烟受影响。
 - **规范**：9 份基线（Requirement/Scenario 结构），openspec validate --specs 9 passed
 - **探针**：scripts/check_contracts.py 七条
-- **已归档**：34 个变更，最近为 `scope-property-tests`（权限性质测试）、`housekeeping`（文档与探针审计修复）、`session-ownership`（会话归属）
+- **已归档**：35 个变更，最近为 `fix-cli-params`（修正 CLI 文档与参数）、`scope-property-tests`（权限性质测试）、`housekeeping`（文档与探针审计修复）
 - **进行中**：无
 - **下一步**：三步曲 ③ AccessPlan 单点判决；之后进 ⑥ 提能力
   （② 性质测试已由 `scope-property-tests` 落地：注入恒等 / 辖域封闭 / 敏感列）
