@@ -117,15 +117,15 @@ gold_sql 从未被执行。
 > 人手标注的粒度与唯一键会在下一次重建时被清空。
 > **配置文件是"声明"，数据库表是"缓存"——声明不能放缓存里。**
 
-- [ ] **B1** 新建 `data-lx-agent/conf/grain.yaml`，
+- [x] **B1** 新建 `data-lx-agent/conf/grain.yaml`，
 14 张链式表各一条，含 `grain`（一行代表什么）与 `unique`（唯一键）
 说明：粒度与唯一键是**人声明的语义**，不是从 information_schema 能推断的，
 故放配置文件；不要写进 `meta.column_info`（见本节开头引用块）
-- [ ] **B2** 填写 14 张表的 `unique`（复合键用列表）
+- [x] **B2** 填写 14 张表的 `unique`（复合键用列表）
 验收：`SELECT COUNT(*) FROM information_schema.columns` 的每张表都能对上
-- [ ] **B3** 填写 14 张表的 `grain` 描述
+- [x] **B3** 填写 14 张表的 `grain` 描述
 验收：每张表的 grain 能一句话说清"一行是什么"
-- [ ] **B4** 新建 `app/agent/fanout_guard.py`：
+- [x] **B4** 新建 `app/agent/fanout_guard.py`：
 解析 SQL 的每个 JOIN，取右表与连接键，
 查 `conf/grain.yaml` 中右表的 `unique` 列表；
 连接键不在 `unique` 里（或只是复合键的一部分）→ 返回扇出警告
@@ -135,9 +135,13 @@ gold_sql 从未被执行。
       ② 对正确写法返回空
       ③ 对一张未在 grain.yaml 声明的表做 JOIN → 返回警告
       （三条都要有，③ 缺了那个分支就会写了但从不执行）
-- [ ] **B5** 接入 `validate_sql`：扇出警告时**拒绝执行**并给出可读原因
+- [x] **B5** 接入 `validate_sql`：扇出警告时**拒绝执行**并给出可读原因
 验收：在图中问「今年销售额多少」，被拒绝；
 错误文案含「dim_date」「粒度」「扇出」三者
+
+> 由 `grain-metadata` 落地（2026-12-15）：
+> 实际位置是 `conf/grain.yaml` + `app/agent/fanout_guard.py`，
+> 测试 13 条，17 条 gold_sql 零误杀。
 
 ### 批次 C · 门禁按契约实现
 
@@ -173,7 +177,8 @@ gold_sql 从未被执行。
 ### 批次 E · 收尾
 
 - [ ] **E1** 全部打勾后删除本文件
-- [ ] **E2** 最终检查：pytest 102、探针七条 PASS、9 基线 passed、工作区干净
+- [ ] **E2** 最终检查：pytest 全通过（条数以当时 `AGENTS.md` 为准）、
+      探针七条 PASS、9 基线 passed、工作区干净
 
 ## 四、优先级与依赖
 

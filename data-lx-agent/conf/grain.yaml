@@ -1,0 +1,56 @@
+# 粒度与唯一键声明。
+# 事实来源：information_schema.statistics（non_unique=0），2026-12-15 实查。
+# 用途：fanout_guard 判定 JOIN 是否会扇出。
+# 注意：本文件是「声明」，不要与 meta.column_info 混淆——
+#       后者每次 meta_knowledge_service.build() 都会被 truncate 清空重建，
+#       人手标注放进去会在下一次重建时消失。配置是声明，数据库表是缓存。
+#
+# 字段说明：
+#   grain  —— 一行代表什么（人读的语义描述，不参与程序判定）
+#   unique —— 该表的唯一键列表；复合键写全部成员。
+#             判定规则：JOIN 的连接键必须 ⊇ 此处列出的全部成员才算唯一；
+#             只给一部分（例如只给 store_id）仍会扇出。
+
+tables:
+  ads_store_month:
+    grain: 门店×月
+    unique: [store_id, month_key]
+  ads_store_week:
+    grain: 门店×周
+    unique: [store_id, week_key]
+  dws_store_day:
+    grain: 门店×日
+    unique: [store_id, date_id]
+  dws_store_cate_day:
+    grain: 门店×品类×日
+    unique: [store_id, category_l1, date_id]
+  fact_order:
+    grain: 订单
+    unique: [order_id]
+  fact_order_line:
+    grain: 订单行
+    unique: [id]
+  fact_target:
+    grain: 门店×月目标
+    unique: [store_id, month_key]
+  snapshot_inventory:
+    grain: 门店×SKU×日快照
+    unique: [store_id, product_id, dt]
+  dim_date:
+    grain: 日（month_key 非唯一）
+    unique: [date_id]
+  dim_store:
+    grain: 门店
+    unique: [store_id]
+  dim_org:
+    grain: 组织节点
+    unique: [org_id]
+  dim_product:
+    grain: SKU
+    unique: [product_id]
+  dim_member:
+    grain: 会员
+    unique: [member_id]
+  dim_channel:
+    grain: 渠道
+    unique: [channel_id]
