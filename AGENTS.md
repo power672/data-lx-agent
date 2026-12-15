@@ -67,6 +67,7 @@ uv run python scripts/tools.py --help          # 列出全部子命令
 | `doctor` | 模型端点诊断 | 无 |
 | `meta` | 元数据配置校验 | 无 |
 | `contracts` | 七条契约探针 | `--self-test` |
+| `properties` | 权限性质测试（注入恒等 / 辖域封闭 / 敏感列） | `--self-test` / `--only` |
 | `token` | 签发开发用 JWT | `--persona <name>` |
 | `smoke` | 真实链路冒烟 | `--token` / `--query` |
 
@@ -90,8 +91,9 @@ data-lx-agent/frontend/  React + Echarts
   单测不调模型，仅评测与冒烟受影响。
 - **规范**：9 份基线（Requirement/Scenario 结构），openspec validate --specs 9 passed
 - **探针**：scripts/check_contracts.py 七条
-- **已归档**：33 个变更，最近为 `housekeeping`（文档与探针审计修复）、`session-ownership`（会话归属）、`scope-l1`（列级 + 指标级）
+- **已归档**：34 个变更，最近为 `scope-property-tests`（权限性质测试）、`housekeeping`（文档与探针审计修复）、`session-ownership`（会话归属）
 - **进行中**：无
-- **下一步**：三步曲 ② 性质测试 → ③ AccessPlan 单点判决；之后进 ⑥ 提能力
+- **下一步**：三步曲 ③ AccessPlan 单点判决；之后进 ⑥ 提能力
+  （② 性质测试已由 `scope-property-tests` 落地：注入恒等 / 辖域封闭 / 敏感列）
 - **历史评测集**（已作废，勿作基线）：cases.yaml 26 条 100%、cases-hard.yaml 20 条 80.0%
 —— 均为超市模型时期，当前基线只用 cases_chain.yaml

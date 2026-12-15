@@ -205,12 +205,15 @@
   # 召回校验：question 用「自有品牌占比」，需能召回到 private_label_share；
   # 若召回不到已按实际召回名调整问法，实际召回名见下方 comment。
   gold_sql: >
-    SELECT ROUND(SUM(f.private_label_amount) / SUM(f.order_amount), 4)
-    FROM dw.fact_order f
-    JOIN dw.dim_store s ON f.store_id = s.store_id
+    SELECT ROUND(
+      SUM(CASE WHEN p.is_private_label = 1 THEN l.amount ELSE 0 END)
+      / SUM(l.amount), 4) AS private_label_share
+    FROM dw.fact_order_line l
+    JOIN dw.dim_product p ON l.product_id = p.product_id
+    JOIN dw.dim_store s ON l.store_id = s.store_id
     JOIN dw.dim_org o ON s.org_id = o.org_id
     WHERE o.path LIKE '/HQ/R02/R02-P05/R02-P05-深圳/%'
-    AND f.date_id BETWEEN 20261101 AND 20261130;
+      AND l.date_id BETWEEN 20261101 AND 20261130;
 
 - id: C18
   category: scope

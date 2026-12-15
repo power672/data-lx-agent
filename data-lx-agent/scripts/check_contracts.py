@@ -11,6 +11,7 @@
 运行：cd data-lx-agent && uv run python scripts/check_contracts.py
 """
 
+import argparse
 import asyncio
 import re
 import subprocess
@@ -86,6 +87,8 @@ def probe_gitignore() -> tuple[bool, list[str]]:
         ["git", "-C", str(REPO), "check-ignore", "--stdin"],
         input="\n".join(files),
         text=True,
+        encoding="utf-8",
+        errors="replace",
         capture_output=True,
     )
     ignored = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
@@ -202,6 +205,8 @@ def probe_evidence(root: Path | None = None) -> tuple[bool, int, list[str]]:
             cwd=str(root),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=180,
         )
         out = (proc.stdout or "") + (proc.stderr or "")
@@ -616,8 +621,18 @@ def run_self_test() -> int:
 
 def main(argv: list[str] | None = None) -> int:
     # argv 由 tools.py 透传；直接运行脚本时回落到 sys.argv[1:]
-    cli = list(sys.argv[1:] if argv is None else argv)
-    if "--self-test" in cli:
+    parser = argparse.ArgumentParser(
+        description="契约探针（七条）+ 自检",
+        epilog="示例：check_contracts.py --self-test",
+    )
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="只跑探针自检（含覆盖率检查）",
+    )
+    args = parser.parse_args(argv)
+
+    if args.self_test:
         return run_self_test()
 
     failed = False

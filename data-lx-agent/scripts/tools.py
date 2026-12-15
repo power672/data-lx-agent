@@ -43,6 +43,7 @@ SUBCOMMANDS: dict[str, tuple[str, str, bool]] = {
     "doctor": ("llm_doctor", "模型端点诊断（不打印 key）", False),
     "meta": ("check_meta_yaml", "元数据 YAML 配置校验", True),
     "contracts": ("check_contracts", "七条契约探针（含 --self-test）", False),
+    "properties": ("check_properties", "权限性质测试（注入恒等 / 辖域封闭 / 敏感列）", False),
     "token": ("mint_token", "签发开发用 JWT", False),
     "smoke": ("smoke_query", "走真实 /api/query 的冒烟脚本", False),
 }
