@@ -10,47 +10,81 @@
 #   unique —— 该表的唯一键列表；复合键写全部成员。
 #             判定规则：JOIN 的连接键必须 ⊇ 此处列出的全部成员才算唯一；
 #             只给一部分（例如只给 store_id）仍会扇出。
+#   non_additive —— 该表中不可跨粒度相加的列。
+#     判定：SUM(非主表的 non_additive 列) → 警告。
+#     依据：JOIN 到更细粒度表时，这些列会被按左表行数重复累加。
+#     反例：dws_store_day（门店×日）JOIN fact_target（门店×月）时行数不变，
+#     但 SUM(target_gmv) 被累加 22 次，达成率从 95.31% 变成 4.33%。
+#     没有不可加列的表写 []，显式声明而非省略——
+#     缺失字段与「声明为空」在程序里必须可区分。
+#
+#   non_additive 的收录判据（2026-12-16 由 C26 误杀得出）：
+#     **只收「无论什么口径，被跨粒度 ×N 都错」的列。**
+#     反例：dim_store.area_sqm —— JOIN 到店日粒度后 SUM 得「㎡·天」，
+#     正是坪效（元/㎡/天）的正确分母，×22 不是错误。
+#     若有任何一种合法口径需要这个 N 倍放大，就不能收。
+#     AST 无法判断「这个 ×N 是口径需要还是意外」，
+#     所以判据必须保守到「任何口径都错」。
 
 tables:
   ads_store_month:
     grain: 门店×月
     unique: [store_id, month_key]
+    non_additive: []
   ads_store_week:
     grain: 门店×周
     unique: [store_id, week_key]
+    non_additive: []
   dws_store_day:
     grain: 门店×日
     unique: [store_id, date_id]
+    non_additive: []
   dws_store_cate_day:
     grain: 门店×品类×日
     unique: [store_id, category_l1, date_id]
+    non_additive: []
   fact_order:
     grain: 订单
     unique: [order_id]
+    non_additive: []
   fact_order_line:
     grain: 订单行
     unique: [id]
+    non_additive: []
   fact_target:
     grain: 门店×月目标
     unique: [store_id, month_key]
+    # 月目标：JOIN 到店日粒度后被按行复制 22 次
+    non_additive: [target_gmv]
   snapshot_inventory:
     grain: 门店×SKU×日快照
     unique: [store_id, product_id, dt]
+    # 日快照库存：跨日相加无意义（列名按 SHOW COLUMNS 实查：
+    # store_id / product_id / dt / on_hand / status，无 qty / amount）
+    non_additive: [on_hand]
   dim_date:
     grain: 日（month_key 非唯一）
     unique: [date_id]
+    non_additive: []
   dim_store:
     grain: 门店
     unique: [store_id]
+    # 面积不入 non_additive：SUM 到店日粒度得「㎡·天」，
+    # 正是坪效（元/㎡/天）分母；×22 是口径需要，不是重复累加。见文件头判据。
+    non_additive: []
   dim_org:
     grain: 组织节点
     unique: [org_id]
+    non_additive: []
   dim_product:
     grain: SKU
     unique: [product_id]
+    non_additive: []
   dim_member:
     grain: 会员
     unique: [member_id]
+    non_additive: []
   dim_channel:
     grain: 渠道
     unique: [channel_id]
+    non_additive: []

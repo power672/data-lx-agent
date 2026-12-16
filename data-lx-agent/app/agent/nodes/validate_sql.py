@@ -13,7 +13,7 @@
 from langgraph.runtime import Runtime
 
 from app.agent.context import DataAgentContext
-from app.agent.fanout_guard import detect_fanout
+from app.agent.fanout_guard import detect_fanout, detect_non_additive
 from app.agent.nodes.guard_intent import REFUSE_MESSAGE
 from app.agent.sql_guard import (
     GuardError,
@@ -67,13 +67,18 @@ async def validate_sql(state: DataAgentState, runtime: Runtime[DataAgentContext]
     # 扇出检测（grain-metadata）：JOIN 的连接键若不在右表唯一键内，
     # 结果会被放大。放在 EXPLAIN 之前——扇出是合法 SQL，
     # EXPLAIN 查不出来。
-    fanout_warnings = detect_fanout(new_sql)
-    if fanout_warnings:
-        logger.info("扇出检测拦截：{}", "；".join(fanout_warnings))
-        # 返回 error 而非 fatal_error：扇出是**可重试**的错误——
-        # correct_sql 能把它改写成不扇出的形式。文案要可指导改写，
-        # 因为这条 error 会进 correct_sql 的提示词。
-        return {"error": "；".join(fanout_warnings)}
+    #
+    # 不可加度量检测（non-additive-guard）：行数没变多，但不可加的度量
+    # （月目标/面积/快照库存）被 JOIN 后按左表行数重复累加。与扇出是两件事：
+    # 扇出放大行数，这类放大的是「同一个值的份数」。
+    # 两类警告合并返回——任一非空即拒绝，且都是可重试错误（correct_sql 能改写）。
+    warnings = detect_fanout(new_sql) + detect_non_additive(new_sql)
+    if warnings:
+        logger.info("扇出/不可加度量拦截：{}", "；".join(warnings))
+        # 返回 error 而非 fatal_error：两者都是**可重试**的错误——
+        # correct_sql 能把它们改写成不扇出、不重复累加的形式。文案要可指导改写，
+        # 因为这些 error 会进 correct_sql 的提示词。
+        return {"error": "；".join(warnings)}
 
     try:
         await dw_mysql_repository.validate_sql(new_sql)

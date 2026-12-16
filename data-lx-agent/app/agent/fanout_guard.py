@@ -31,7 +31,7 @@ GRAIN_PATH = _ROOT / "conf" / "grain.yaml"
 
 @lru_cache(maxsize=1)
 def load_grain() -> dict[str, dict]:
-    """读取 conf/grain.yaml，返回 {表名: {"grain": ..., "unique": [...]}}。
+    """读取 conf/grain.yaml，返回 {表名: {"grain": ..., "unique": [...], "non_additive": [...]}}。
 
     模块级缓存（lru_cache）：每条 SQL 都读一次文件没必要，
     而 grain.yaml 在进程生命周期内不会变。测试要换内容时调
@@ -45,9 +45,13 @@ def load_grain() -> dict[str, dict]:
         unique = (spec or {}).get("unique") or []
         if not isinstance(unique, list):
             unique = [unique]
+        non_additive = (spec or {}).get("non_additive") or []
+        if not isinstance(non_additive, list):
+            non_additive = [non_additive]
         out[str(name).lower()] = {
             "grain": str((spec or {}).get("grain") or ""),
             "unique": [str(c).lower() for c in unique],
+            "non_additive": [str(c).lower() for c in non_additive],
         }
     return out
 
@@ -106,6 +110,30 @@ def _right_keys(join: exp.Join) -> set[str]:
                 keys.add(column.name.lower())
 
     return keys
+
+
+def detect_non_additive(sql: str) -> list[str]:
+    """返回「不可加度量被跨粒度 SUM」的警告清单；空列表表示无问题。
+
+    与 detect_fanout 分开是刻意的：
+      - detect_fanout 判「行数是否变多」（结构性）
+      - detect_non_additive 判「不可加的度量是否被累加」（语义性）
+    两类错的成因不同、改写方式不同、文案也不同，混在一个函数里
+    会让任一方的文案改动波及另一方。
+
+    解析失败返回一条「无法解析」的警告（与 detect_fanout 一致，不抛异常）。
+    注意：调用方传入的通常是已通过 parse_sql 校验的 SQL，
+    解析失败在此几乎不会发生，但保持与 fanout 同样的降级策略。
+    """
+    try:
+        ast = sqlglot.parse_one(sql, dialect=DIALECT)
+    except Exception as exc:  # noqa: BLE001
+        return [f"无法解析 SQL，不可加度量检测未执行：{type(exc).__name__}"]
+
+    if ast is None:
+        return ["无法解析 SQL，不可加度量检测未执行：解析结果为空"]
+
+    return _detect_non_additive_sum(ast)
 
 
 def detect_fanout(sql: str) -> list[str]:
@@ -194,3 +222,119 @@ def detect_fanout(sql: str) -> list[str]:
 
 def _fmt_unique(unique: list[str]) -> str:
     return "(" + ", ".join(unique) + ")" if len(unique) > 1 else (unique[0] if unique else "（空）")
+
+
+# ============ 不可加度量检测（non-additive guard） ============
+
+
+def _summed_column(node: exp.Sum) -> exp.Column | None:
+    """取出 SUM(...) 里被求和的列；取不出（表达式/字面量/多层）返回 None。
+
+    只处理最常见的三种形态：
+      SUM(col)            → Column
+      SUM(t.col)          → Column
+      SUM(col * 2)        → 取表达式里唯一的那个 Column（缩放写法）
+    嵌套聚合（SUM(AVG(x))）本身非法，不处理。
+    """
+    inner = node.this
+    if inner is None:
+        return None
+    if isinstance(inner, exp.Column):
+        return inner
+
+    # SUM(a * b) / SUM(a + b) 这类：取其中唯一的列
+    if isinstance(inner, (exp.Mul, exp.Div, exp.Add, exp.Sub)):
+        columns = list(inner.find_all(exp.Column))
+        # 去重后恰好一个列名才算「被求和的列」；多列说明是复合表达式，
+        # 归属不明，跳过（宁可漏报也不误报）。
+        if columns and len({c.name.lower() for c in columns}) == 1:
+            return columns[0]
+        return None
+    return None
+
+
+def _nearest_select(node: exp.Expression) -> exp.Select | None:
+    """向上找最近的 SELECT 祖先。"""
+    parent = node.parent
+    while parent is not None:
+        if isinstance(parent, exp.Select):
+            return parent
+        parent = parent.parent
+    return None
+
+
+def _base_table(select: exp.Select) -> str | None:
+    """取 SELECT 的 FROM 基表名（from_.this）；非表（子查询等）返回 None。
+
+    注意 sqlglot 30.x 的键名是 `from_`（带下划线），不是 `from`。
+    """
+    from_ = select.args.get("from_")
+    if from_ is None:
+        return None
+    node = from_.this
+    if isinstance(node, exp.Table):
+        name = node.name
+        return name.lower() if name else None
+    return None
+
+
+def _detect_non_additive_sum(ast: exp.Expression) -> list[str]:
+    """SUM(非主表的 non_additive 列) → 警告。
+
+    「主表」= 该 SUM 所在的 SELECT 的 FROM 表。
+    子查询里的 SUM 以自己的 SELECT 的 FROM 为准。
+
+    为什么用「非主表」而不是「比较两侧粒度」：
+      SELECT SUM(target_gmv) FROM fact_target          → 主表，放行
+      SELECT SUM(t.target_gmv) FROM 细表 JOIN fact_target t → 警告
+    「是否来自 JOIN 表」用 AST 一眼能看出；「谁粒度更细」要读表结构、
+    解析 join 链，复杂且易错。
+    """
+    grain = load_grain()
+    aliases = _alias_map(ast)
+    warnings: list[str] = []
+
+    for sum_node in ast.find_all(exp.Sum):
+        column = _summed_column(sum_node)
+        if column is None:
+            continue
+
+        select = _nearest_select(sum_node)
+        if select is None:
+            continue
+        base = _base_table(select)
+
+        # 列所属的表：优先用限定名，没有限定名时无法判断归属 → 跳过
+        qualifier = (column.table or "").lower()
+        if not qualifier:
+            continue
+        table = aliases.get(qualifier, qualifier)
+
+        # 列来自基表 → 无歧义，放行
+        if base is not None and table == base:
+            continue
+
+        spec = grain.get(table)
+        if spec is None:
+            continue
+        column_name = column.name.lower()
+        if column_name not in spec["non_additive"]:
+            continue
+
+        base_text = base or "（子查询/无法识别）"
+        base_grain = grain.get(base or "", {}).get("grain") or base_text
+        table_grain = spec["grain"] or table
+        # 文案只描述问题，不给具体 SQL 改写——理由（C26 实测）：
+        # 守卫把「改为子查询先聚合」写死成建议，模型照做后坪效从
+        # 107.69（元/㎡/天）变成 2369.24（元/㎡/月），把对的答案改错。
+        # AST 看不到指标口径，无法判断这个 N 倍放大是口径需要还是缺陷，
+        # 因而不具备给出改写的资格。
+        warnings.append(
+            f"{table}.{column_name} 是不可加度量（{table_grain}），"
+            f"却在一个以 {base_text}（{base_grain}）为主表的查询里被 SUM——"
+            f"JOIN 后它会被按左表行数重复累加，结果偏大 N 倍（N = 左表每个"
+            f"{table_grain}对应的行数）。"
+            f"请确认这个求和是否需要跨粒度；若不需要，改为子查询先聚合。"
+        )
+
+    return warnings

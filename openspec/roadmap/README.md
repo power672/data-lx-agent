@@ -62,7 +62,7 @@
 
 ---
 
-## 二、迭代时间线（39 个归档变更）
+## 二、迭代时间线（40 个归档变更）
 
 ### 阶段一：2026-12-05 · 初建期（16 个）
 
@@ -94,7 +94,7 @@
 `baseline-consistency`（eval 退出码、recall 异常隔离、5 条探针）、
 `openspec-compliance`（9 份基线改写为 Requirement/Scenario，`archive` 可用）
 
-### 阶段四：2026-12-11 ~ 12-16 · 工具治理与权限加固（15 个）
+### 阶段四：2026-12-11 ~ 12-16 · 工具治理与权限加固（16 个）
 
 把"靠人"的地方变成"靠机器"：
 
@@ -112,7 +112,8 @@
 `grain-metadata`（粒度与唯一键声明，扇出检测接入 validate_sql）、
 `gate-contract`（门禁契约：--runs N / 三轮≥2 / 移除容忍）、
 `judge-normalize`（判据归一化：门店编号→名称、known_fail 复核期限）、
-`eval-coverage`（评测集 18→29 条；修 6 处元数据与口径缺陷）
+`eval-coverage`（评测集 18→29 条；修 6 处元数据与口径缺陷）、
+`non-additive-guard`（不可加度量检测：grain.yaml 声明 + SUM 非主表检查）
 
 ---
 
