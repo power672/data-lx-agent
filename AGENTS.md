@@ -92,7 +92,7 @@ data-lx-agent/frontend/  React + Echarts
   单测不调模型，仅评测与冒烟受影响。
 - **规范**：9 份基线（Requirement/Scenario 结构），openspec validate --specs 9 passed
 - **探针**：scripts/check_contracts.py 七条
-- **已归档**：40 个变更，最近为 `non-additive-guard`（不可加度量检测）、`eval-coverage`（评测集扩容：18→29 条）、`judge-normalize`（判据归一化与复核期限）
+- **已归档**：41 个变更，最近为 `absolute-time-parse`（日期写法模板）、`non-additive-guard`（不可加度量检测）、`eval-coverage`（评测集扩容：18→29 条）
 - **进行中**：无
 - **下一步**：三步曲 ③ AccessPlan 单点判决；之后进 ⑥ 提能力
   （② 性质测试已由 `scope-property-tests` 落地：注入恒等 / 辖域封闭 / 敏感列）
