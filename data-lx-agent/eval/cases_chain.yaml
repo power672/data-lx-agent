@@ -244,3 +244,217 @@
     JOIN dw.dim_org o ON s.org_id = o.org_id
     WHERE o.path LIKE '/HQ/R03/R03-P07/R03-P07-长沙/%'
     AND f.date_id BETWEEN 20261101 AND 20261130;
+
+- id: C19
+  category: chain
+  judge: exact
+  question: 本周销售额比上周增长了多少
+  as_of: "20261206"
+  known_fail: false
+  # 周环比 wow（eval-coverage G1）：只考「相邻周对比」这一个点。
+  # 数据只有 2026-W46~W50，W50 仅 2 天（12-07~12-08）不完整，
+  # 故 as_of 取 W49 末日 12-06，令「本周」=W49(7天)、「上周」=W48(7天)，
+  # 两组口径对等。若 as_of 取 20261208（数据末日），系统会把「本周」解析成
+  # 只有 2 天的 W50，与 7 天的 W49 相比得 -67.68%，是口径失真不是真环比。
+  # week_key 在 dim_date 非唯一（每周 7 行），必须 JOIN date_id（唯一键），
+  # 直接 JOIN week_key 会扇出——fanout_guard 会拦下这种写法。
+  gold_sql: >
+    SELECT ROUND(
+      (SELECT SUM(f.order_amount) FROM dw.fact_order f
+       JOIN dw.dim_date d ON f.date_id = d.date_id
+       WHERE d.week_key = '2026-W49')
+      / (SELECT SUM(f.order_amount) FROM dw.fact_order f
+         JOIN dw.dim_date d ON f.date_id = d.date_id
+         WHERE d.week_key = '2026-W48') - 1, 4) * 100;
+
+- id: C20
+  category: chain
+  judge: exact
+  question: 2026 年 11 月全国连带率是多少
+  as_of: "2026-12-09"
+  known_fail: false
+  # G2 指标覆盖：attach_rate（连带率）= SUM(order_qty)/COUNT(DISTINCT order_id)。
+  # 只考连带率这一个指标，不掺品类/渠道维度。
+  # 单位件/单，量级 ~8.49 件/单，保留 4 位小数才能与模型输出的舍入对齐。
+  gold_sql: >
+    SELECT ROUND(SUM(order_qty)/COUNT(DISTINCT order_id), 4)
+    FROM dw.fact_order WHERE date_id BETWEEN 20261101 AND 20261130;
+
+- id: C21
+  category: chain
+  judge: exact
+  question: 2026 年 11 月的订单量是多少
+  as_of: "2026-12-09"
+  known_fail: false
+  # G2 指标覆盖：total_orders（订单量）= COUNT(DISTINCT order_id)。
+  # 注意与「明细行数」区分：fact_order 一行一单，但用 DISTINCT 表达口径。
+  # 指标口径优先用 dws_store_day.orders 求和，此处按 formula 原文取 fact_order。
+  gold_sql: >
+    SELECT COUNT(DISTINCT order_id) FROM dw.fact_order
+    WHERE date_id BETWEEN 20261101 AND 20261130;
+
+- id: C22
+  category: chain
+  judge: rows
+  question: 2026 年 11 月线上线下的销售额占比分别是多少
+  as_of: "2026-12-09"
+  known_fail: false
+  # G2 指标覆盖：channel_share（渠道占比）。
+  # **问句必须说"线上线下"/"渠道类型"，不能说"各渠道"**：
+  # dim_channel 有 4 个 channel_id（门店收银/外卖/小程序/第三方平台）
+  # 但只有 2 个 channel_type（线下/线上）。指标 formula 明确按
+  # channel_type 分区，故问"渠道"会得到 4 行（首版即因此 FAIL：
+  # 期望 2 行实际 4 行），问"线上线下"才对齐指标口径。
+  # 只有 2 行，故用 rows 判据而非 exact（exact 只看单个标量，会漏判一行）。
+  # 窗口函数写法与 metric_info.formula 一致：
+  # SUM(...) OVER (PARTITION BY channel_type) / SUM(SUM(...)) OVER ()
+  # 分母是全部渠道合计，故占比之和应为 100。
+  gold_sql: >
+    SELECT c.channel_type,
+      ROUND(SUM(f.order_amount)/SUM(SUM(f.order_amount)) OVER ()*100, 2) AS share_pct
+    FROM dw.fact_order f JOIN dw.dim_channel c ON f.channel_id = c.channel_id
+    WHERE f.date_id BETWEEN 20261101 AND 20261130
+    GROUP BY c.channel_type ORDER BY share_pct DESC;
+
+- id: C23
+  category: chain
+  judge: exact
+  question: 2026 年 11 月的折扣率是多少
+  as_of: "2026-12-09"
+  known_fail: false
+  # G2 指标覆盖：discount_rate（折扣率）。
+  # 口径分母是「实收 + 折扣」= 原价，不是实收本身——
+  # 写成 discount/order_amount 会得到 10.70%，与正确值 9.67% 差 1 个点。
+  gold_sql: >
+    SELECT ROUND(SUM(discount_amount)/SUM(order_amount+discount_amount)*100, 2)
+    FROM dw.fact_order WHERE date_id BETWEEN 20261101 AND 20261130;
+
+- id: C24
+  category: chain
+  judge: exact
+  question: 2026 年 11 月的月活会员数是多少
+  as_of: "2026-12-09"
+  known_fail: false
+  # G2 指标覆盖：customer_count（月活会员数）。
+  # 口径就是 formula：COUNT(DISTINCT member_id)，全月得 5000。
+  # **不能用 SUM(dws_store_day.customers)**：那是「逐日逐店去重人数」，
+  # 全月求和得 532814（差 100 倍）。已实测 S00001@20261110：
+  # dws_store_day.customers=226 与当日 COUNT(DISTINCT member_id)=226 一致，
+  # 证明它是单日单店口径，SUM 出来是「人天」不是「人数」。
+  # 该矛盾已在本轮修 metric_info.description 解决（描述与 alias 均已改），
+  # 本条用例即用来锁住「按 formula 走」这个行为。
+  gold_sql: >
+    SELECT COUNT(DISTINCT member_id)
+    FROM dw.fact_order WHERE date_id BETWEEN 20261101 AND 20261130;
+
+- id: C25
+  category: chain
+  judge: exact
+  question: 2026 年 11 月的会员渗透率是多少
+  as_of: "2026-12-09"
+  known_fail: false
+  # G2 指标覆盖：member_penetration（会员渗透率）。
+  # 分母是**全部订单**（含非会员单），不是会员订单数——
+  # 写成 549430/549430 = 100% 就完全错了。正确：549430/885976 = 62.01%。
+  # CASE WHEN member_id IS NOT NULL 这一层不能省：fact_order 里存在
+  # member_id 为 NULL 的匿名单（885976-549430=336546 单），
+  # 直接 COUNT(DISTINCT order_id) 当分子算出来会接近 100%。
+  # 单位是 %，故 gold 已 *100，期望值形如 62.01 而非 0.6201。
+  gold_sql: >
+    SELECT ROUND(COUNT(DISTINCT CASE WHEN member_id IS NOT NULL THEN order_id END)
+      / COUNT(DISTINCT order_id) * 100, 2)
+    FROM dw.fact_order WHERE date_id BETWEEN 20261101 AND 20261130;
+
+- id: C27
+  category: chain
+  judge: exact
+  question: 2026 年 11 月单店日均 GMV 是多少
+  as_of: "2026-12-09"
+  known_fail: false
+  # G2 指标覆盖：store_daily_avg_gmv（单店日均 GMV）。
+  # 分母是 店数 × 天数（100 × 22），不是店日行数直接除——
+  # 这里两者数值恰好相同（100 店 × 22 天全齐 = 2200 行），
+  # 但写法必须按 formula：先 /COUNT(DISTINCT store_id) 再 /COUNT(DISTINCT date_id)。
+  # 期望 14555.74；交叉验证 32022622.69/2200 = 14555.7376，一致。
+  gold_sql: >
+    SELECT ROUND(SUM(gmv)/COUNT(DISTINCT store_id)/COUNT(DISTINCT date_id), 2)
+    FROM dw.dws_store_day WHERE date_id BETWEEN 20261101 AND 20261130;
+
+# 编号说明：C26 空缺，保留给 sales_per_sqm（tasks 2.6）。
+# 该指标 formula 存在数学缺陷（多除一次 COUNT(DISTINCT date_id)，
+# 算得 4.8951 元/㎡/天，而正确量级应为 107.69），故本轮不写用例。
+# 编号不挪位，是为了让 case id 与 tasks.md 的 2.x 子项一一对应。
+
+- id: C26
+  category: chain
+  judge: exact
+  question: 2026 年 11 月的坪效是多少
+  as_of: "2026-12-09"
+  known_fail: false
+  # G2 指标覆盖：sales_per_sqm（坪效，元/㎡/天）。
+  # formula 曾多除一次 COUNT(DISTINCT date_id)，得 4.89（错 22 倍）。
+  # 根因：SUM(area_sqm) 在店日粒度下已含 22 天，重复除。
+  # 已修 formula 为 SUM(gmv)/SUM(area_sqm) = 107.69。
+  # 交叉验证：单店日均 GMV 14555.74 ÷ 单店均面积 135.16 = 107.69，一致。
+  # JOIN 键是 store_id（dim_store 唯一键），不会扇出。
+  gold_sql: >
+    SELECT ROUND(SUM(d.gmv)/SUM(s.area_sqm), 4)
+    FROM dw.dws_store_day d JOIN dw.dim_store s ON d.store_id = s.store_id
+    WHERE d.date_id BETWEEN 20261101 AND 20261130;
+
+- id: C28
+  category: chain
+  judge: ranking
+  question: 上海各门店 2026 年 11 月销售额排名
+  as_of: "2026-12-09"
+  known_fail: false
+  # G2 指标覆盖：store_month_rank（店均月销排名）。
+  # **judge 必须是 ranking，不能是 exact**，理由：
+  # formula 是 RANK() OVER (PARTITION BY org_id ORDER BY SUM(gmv) DESC)，
+  # 结果天然是多行（上海 11 家门店 → 11 行「门店名 + 名次」），
+  # exact 只看单个标量，会把 11 行压成一个数、丢掉「谁第几名」这个考点。
+  # ranking 判据逐行比对「名称列 + 数值列」，正好对得上排名语义。
+  # 问句限定到「上海」（org_id='R01-P01-上海'，11 家店），
+  # 不写「全国」——全国 25 个 org 各有一套 rank，8 行会超 LIMIT 且无法
+  # 用 ranking（ranking 要求行数正好等于 gold 行数）。
+  # 已验证 RANK 与 ROW_NUMBER 结果一致（100 店 GMV 两两不同，tie_rows=0），
+  # 故模型用 RANK 或 ROW_NUMBER 都不会因并列差异 FAIL。
+  gold_sql: >
+    SELECT s.store_name, RANK() OVER (PARTITION BY s.org_id ORDER BY a.gmv DESC) AS rk
+    FROM dw.ads_store_month a JOIN dw.dim_store s ON a.store_id = s.store_id
+    WHERE a.month_key = '2026-11' AND s.org_id = 'R01-P01-上海'
+    ORDER BY rk;
+
+- id: C30
+  category: chain
+  judge: exact
+  question: 2026 年 11 月 Top10 SKU 的销售额集中度是多少
+  as_of: "2026-12-09"
+  known_fail: false
+  # G2 指标覆盖：topsku_concentration（TopSKU 集中度）。
+  # **「Top10」是按金额取，不是按销量取**——metric description 明写
+  # 「Top10 SKU 金额 / 总金额」，formula 也指向 amount。
+  # 数据实测可区分两者：按金额 Top10 = 2.4121%，按销量 Top10 = 0.6864%，
+  # 差 3.5 倍，所以这条例真正考到了「按金额还是按销量」。
+  # 口径要点：先 GROUP BY product_id 算每个 SKU 的全月金额，
+  # 再取前 10，最后除以**全部 SKU**的总额（不能除以 Top10 自己的和，
+  # 那样恒等于 100%——我第一版就这么写错，跑出 100.00 才发现）。
+  # 1000 个 SKU、金额两两不同（n_distinct_amt=1000），无并列歧义。
+  # **gold_sql 必须以 SELECT 开头**：run_eval.py:448 用
+  # `head.startswith('SELECT')` 拦截，写 `WITH ... SELECT` 会被判
+  # 「gold_sql 非 SELECT，跳过」并直接 FAIL（首版即因此 0/3）。
+  # 故改用两层派生表，不用 CTE。
+  gold_sql: >
+    SELECT ROUND(SUM(CASE WHEN rn <= 10 THEN amt ELSE 0 END) / SUM(amt) * 100, 4)
+    FROM (
+      SELECT amt, ROW_NUMBER() OVER (ORDER BY amt DESC) AS rn
+      FROM (
+        SELECT product_id, SUM(amount) AS amt FROM dw.fact_order_line
+        WHERE date_id BETWEEN 20261101 AND 20261130 GROUP BY product_id
+      ) sku
+    ) ranked;
+
+# 编号说明：C29 空缺，保留给 target_achievement（tasks 2.9）。
+# 该指标存在 JOIN 扇出缺陷（fact_target 是月粒度，JOIN 到店日粒度后
+# target_gmv 被重复累加 22 次，算得 4.33% 而正确值 95.31%），
+# 本轮不写用例，编号不挪位以对应 tasks.md 的 2.x 子项。

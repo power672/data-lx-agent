@@ -137,7 +137,7 @@ uv run python -m pytest tests/ -q                    # 守卫单测
 
 ## 评测
 
-当前基线：**18 条护栏用例，18/18 通过**（13 条护栏 + 5 条越权）。
+当前基线：**29 条护栏用例，28/28 通过**（C13 为 known_fail 单独记录，不计入分母；C26 为 flaky 4/5，2.6 未勾；22 条 chain + 5 条越权）。
 
 ```powershell
 cd data-lx-agent

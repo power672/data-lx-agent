@@ -63,7 +63,7 @@ tables:
       - { name: day,          role: dimension,   description: 日，1-31。, alias: [日, 天], sync: false }
       - { name: weekday,      role: dimension,   description: 星期几，如 Monday。, alias: [星期, 周几, 工作日], sync: true }
       - { name: week_key,     role: dimension,   description: ISO 周键，如 2026-W49。自然周口径直接使用该字段（如 2026-W49），不要自行推算日期区间。, alias: [周, 周键, 周次], sync: false }
-      - { name: month_key,    role: dimension,   description: 月键，如 2026-12。, alias: [月键, 月份键], sync: false }
+      - { name: month_key,    role: dimension,   description: 月键，'YYYY-MM' 字符串（如 2026-12），不是整数。与 date_id 的 yyyyMMdd 整数类型不同，不可混用。天粒度统计请用 date_id。, alias: [月键, 月份键], sync: false }
       - { name: year_key,     role: dimension,   description: 年键，如 2026。, alias: [年键, 年份键], sync: false }
       - { name: is_weekend,   role: dimension,   description: 是否周末，1 是 / 0 否。, alias: [周末, 是否周末], sync: true }
       - { name: is_holiday,   role: dimension,   description: 是否法定节假日，1 是 / 0 否。, alias: [节假日, 是否节假日], sync: true }
@@ -83,7 +83,7 @@ tables:
     columns:
       - { name: order_id,        role: primary_key, description: 订单唯一标识。, alias: [订单ID, 订单号], sync: false }
       - { name: store_id,        role: foreign_key, description: 下单门店，关联 dim_store.store_id。, alias: [门店ID, 下单门店], sync: false }
-      - { name: date_id,         role: foreign_key, description: 下单日期，关联 dim_date.date_id。, alias: [日期ID, 下单日期], sync: false }
+      - { name: date_id,         role: foreign_key, description: 下单日期，yyyyMMdd 整数（如 20261101），关联 dim_date.date_id。不得写成 '2026-11-01' 这类日期字符串——MySQL 会把它转成整数 2026，条件恒假（详见 dws_store_day.date_id 的说明）。, alias: [日期ID, 下单日期], sync: false }
       - { name: channel_id,      role: foreign_key, description: 下单渠道，关联 dim_channel.channel_id。, alias: [渠道ID], sync: false }
       - { name: member_id,       role: foreign_key, description: 下单会员，关联 dim_member.member_id，散客为空。, alias: [会员ID, 下单会员], sync: false }
       - { name: order_amount,    role: measure,     description: 订单成交金额，单位元。, alias: [销售额, 成交金额, 营业额, GMV], sync: false }
@@ -98,7 +98,7 @@ tables:
       - { name: line_no,     role: dimension,   description: 订单内行号。, alias: [行号, 行序号], sync: false }
       - { name: product_id,  role: foreign_key, description: 商品，关联 dim_product.product_id。, alias: [商品ID, 产品ID], sync: false }
       - { name: store_id,    role: foreign_key, description: 门店，关联 dim_store.store_id。, alias: [门店ID], sync: false }
-      - { name: date_id,     role: foreign_key, description: 日期，关联 dim_date.date_id。, alias: [日期ID], sync: false }
+      - { name: date_id,     role: foreign_key, description: 日期，yyyyMMdd 整数（如 20261101），关联 dim_date.date_id。不得写成日期字符串，见 dws_store_day.date_id 的说明。, alias: [日期ID], sync: false }
       - { name: category_l1, role: dimension,   description: 一级品类冗余列，便于按品类直接聚合。, alias: [一级品类, 品类, 大类], sync: true }
       - { name: qty,         role: measure,     description: 该行商品件数。, alias: [件数, 数量], sync: false }
       - { name: amount,      role: measure,     description: 该行成交金额，单位元。, alias: [金额, 行金额, 销售额], sync: false }
@@ -108,7 +108,7 @@ tables:
     description: 门店日汇总表，问数主力表，按门店×日期预聚合 GMV、订单、客流、件数、SKU 数与成本。
     columns:
       - { name: store_id,  role: foreign_key, description: 门店，关联 dim_store.store_id。, alias: [门店ID], sync: false }
-      - { name: date_id,   role: foreign_key, description: 日期，关联 dim_date.date_id。, alias: [日期ID], sync: false }
+      - { name: date_id,   role: foreign_key, description: 日期，yyyyMMdd 整数（如 20261101），关联 dim_date.date_id。不得写成 '2026-11-01' 这类日期字符串——MySQL 会把它转成整数 2026，条件恒假。另：month_key 是 'YYYY-MM' 字符串、week_key 是 'YYYY-Wnn' 字符串，二者与 date_id 的整数类型不同，不可混用。, alias: [日期ID], sync: false }
       - { name: gmv,       role: measure,     description: 当日成交金额，单位元。, alias: [销售额, GMV, 营业额], sync: false }
       - { name: orders,    role: measure,     description: 当日订单数。, alias: [订单量, 订单数], sync: false }
       - { name: customers, role: measure,     description: 当日去重下单会员数。, alias: [来客数, 客流, 下单人数], sync: false }
@@ -121,7 +121,7 @@ tables:
     description: 门店月汇总表，按月预聚合 GMV、订单、客流与客单价，用于达成率与月排名。
     columns:
       - { name: store_id,  role: foreign_key, description: 门店，关联 dim_store.store_id。, alias: [门店ID], sync: false }
-      - { name: month_key, role: foreign_key, description: 月键，关联 dim_date.month_key。, alias: [月键, 月份], sync: false }
+      - { name: month_key, role: foreign_key, description: 月键，'YYYY-MM' 字符串（如 2026-11），关联 dim_date.month_key。它是字符串，不是 yyyyMMdd 整数；不要写成 202611 或 2026-11-01。, alias: [月键, 月份], sync: false }
       - { name: gmv,       role: measure,     description: 当月成交金额，单位元。, alias: [销售额, GMV, 月销售额], sync: false }
       - { name: orders,    role: measure,     description: 当月订单数。, alias: [订单量, 订单数], sync: false }
       - { name: customers, role: measure,     description: 当月去重下单会员数。, alias: [来客数, 客流], sync: false }
@@ -158,8 +158,8 @@ metrics:
     enabled: true
 
   - name: customer_count
-    description: 来客数，口径 COUNT(DISTINCT fact_order.member_id)，单位人，粒度日/周/月/年，优先用 dws_store_day.customers 求和。
-    alias: [ 来客数, 客流, 到店人数, 下单人数, 顾客数 ]
+    description: 月活会员数——当月有过下单的去重会员人数。口径即 formula：COUNT(DISTINCT member_id)。注意与「来客数」（逐日逐店去重后求和，量级约 100 倍）区分，后者是另一个指标，暂未定义。
+    alias: [ 月活会员, 会员数, 下单会员数, 活跃会员 ]
     formula: "COUNT(DISTINCT fact_order.member_id)"
     unit: 人
     relevant_columns: [ fact_order.member_id ]
@@ -188,10 +188,10 @@ metrics:
     enabled: true
 
   - name: sales_per_sqm
-    description: 坪效，口径 SUM(dws_store_day.gmv)/SUM(dim_store.area_sqm)/COUNT(DISTINCT dws_store_day.date_id)，单位元/㎡，粒度日/月。
-    alias: [ 坪效, 单位面积销售额, 面积效率 ]
-    formula: "SUM(dws_store_day.gmv)/SUM(dim_store.area_sqm)/COUNT(DISTINCT dws_store_day.date_id)"
-    unit: 元/㎡
+    description: 日均坪效 = 总 GMV ÷ 有数据的营业日数 ÷ 去重后总面积。口径 SUM(dws_store_day.gmv)/COUNT(DISTINCT dws_store_day.date_id)/(SELECT SUM(area_sqm) FROM dw.dim_store)，单位元/㎡/天。分母的天数必须用「表里实际有数据的天数」，不得用自然月天数（DAY(LAST_DAY(...))）。当前数据覆盖 2026-11-09~11-30 共 22 天；若按 30 天摊会把无数据的 8 天当作"营业但零销售"，使结果偏低约 27%。
+    alias: [ 坪效, 单位面积销售额, 面积效率, 日均坪效 ]
+    formula: "SUM(dws_store_day.gmv)/COUNT(DISTINCT dws_store_day.date_id)/(SELECT SUM(area_sqm) FROM dw.dim_store)"
+    unit: 元/㎡/天
     relevant_columns: [ dws_store_day.gmv, dws_store_day.date_id, dim_store.area_sqm ]
     visible_roles: [ hq, region, area ]
     version: 1
@@ -255,7 +255,8 @@ metrics:
     relevant_columns: [ dws_store_day.gmv, dim_store.store_id, dim_store.open_date, dim_store.close_date ]
     visible_roles: [ hq, region, area ]
     version: 1
-    enabled: true
+    enabled: false
+    disabled_reason: 缺 2025 年数据，口径无法执行；补造后应重新启用
 
   - name: wow
     description: 周环比 WoW，口径 本周 GMV / 上周 GMV − 1，单位 %，粒度周，周键取 dim_date.week_key。
@@ -275,7 +276,8 @@ metrics:
     relevant_columns: [ dws_store_day.gmv, dim_date.month_key ]
     visible_roles: [ hq, region, area, supervisor, store, franchisee ]
     version: 1
-    enabled: true
+    enabled: false
+    disabled_reason: 缺 2025 年数据，口径无法执行；补造后应重新启用
 
   - name: ytd
     description: YTD 累计，口径 SUM(fact_order.order_amount) WHERE date_id BETWEEN 年初 AND 今日，单位元，粒度年。
@@ -315,7 +317,8 @@ metrics:
     relevant_columns: [ dim_store.close_date, dim_store.store_id ]
     visible_roles: [ hq, region ]
     version: 1
-    enabled: true
+    enabled: false
+    disabled_reason: dim_store.close_date 全为 NULL；补数后应重新启用
 
   - name: topsku_concentration
     description: TopSKU 集中度，口径 Top10 SKU 金额 / 总金额，单位 %，粒度月。
