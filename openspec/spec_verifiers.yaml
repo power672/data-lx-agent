@@ -1,10 +1,240 @@
 # 需求 ↔ 验证 的映射。每条基线 Requirement 一行。
 # 未登记的 Requirement 由 check_evidence.py --specs 报 UNMAPPED。
-# 本文件先建骨架，内容由 spec-traceability 变更逐步补齐。
-version: 1
-mappings: {}
+#
+# 由 spec-traceability 变更补齐前 25 条（query-api 8 + sse-protocol 6 + org-scope-auth 11），
+# 其余 43 条按触发条件延后（见 changes/spec-traceability/verification.md 第七节）。
+#
+# ⚠️ 读法（重要，别把绿灯当合格证）：
+#   本文件证明的是「**证据存在**」（traceability）——这条需求有人管、有东西可指。
+#   它**不**证明「需求被满足」（verification）。
+#     · file_contains   只能证明代码里写了这个字面，不证明行为正确；
+#     · pytest_collects 只 --collect-only，**不执行**——只说明有人为它写过测试，
+#                       不说明测试现在是绿的；
+#     · manual          不自动校验，等于「有归属、无判据」。
+#   真正的行为验证在 pytest 与评测里，不在本文件。
+#
+# key 格式："{基线目录名}#{spec.md 中 ### Requirement: 后的完整标题}"
+#   标题必须逐字一致（含 [L0]/[L1]/[L2] 标记与全角括号），否则会被报成
+#   「映射键在基线中找不到（键已过期）」。
 
-# 示例（暂不启用）：
-# "query-api#鉴权契约 [L0]":
-#   check: pytest_collects
-#   path: data-lx-agent/tests/test_auth.py
+version: 1
+
+mappings:
+  # ═══════════════════════ query-api（8 条）═══════════════════════
+
+  "query-api#接口定义":
+    check: file_contains
+    path: data-lx-agent/app/api/routers/query_router.py
+    contains: 'media_type="text/event-stream"'
+    note: >-
+      证明 POST /api/query 声明了 SSE 媒体类型。GET /health 在 main.py:48，
+      一个 file_contains 只能查一处，故这里取更核心的流式声明。
+      弱证据：不证明实际响应头与流行为。
+
+  "query-api#鉴权契约 [L0]":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_auth.py
+    note: >-
+      7 条用例，覆盖正常 / 过期 / 签名错误 / 缺 claim / alg=none。
+      ⚠️ 缺口：基线还要求「scope 字段若提供必须是身份辖域的子集」，
+      而 QuerySchema 里**没有 scope 字段**，也就没有子集校验（全仓 grep
+      「子集|subset|issubset」零命中）。本映射只覆盖 JWT 解析那一半。
+
+  "query-api#请求体契约（QuerySchema）":
+    check: file_contains
+    path: data-lx-agent/app/api/schemas/query_schema.py
+    contains: "class QuerySchema(BaseModel):"
+    note: >-
+      ⚠️ 真实缺口：基线的字段表列了 query / thread_id / scope / as_of 四个，
+      实现只有 query / thread_id / as_of 三个——**scope 不存在**。
+      本映射只证明类存在与必填项约束，不能声称契约完整。
+
+  "query-api#多轮对话契约（thread_id）":
+    check: file_contains
+    path: data-lx-agent/app/services/query_service.py
+    contains: "_MAX_HISTORY = 5"
+    note: >-
+      基线写「最多保留 5 轮」，实现确实有 _MAX_HISTORY = 5，
+      由 get_recent_turns(limit) 在仓储层裁剪（chat_repository.py:113）。
+      无需降为 manual——上限是代码里的常量，可被本断言抓住。
+
+  "query-api#跨域（仅本地调试） [L2]":
+    check: file_contains
+    path: data-lx-agent/main.py
+    contains: 'allow_origins=["*"]'
+    note: >-
+      证明「本地放开通配」这半条。**反过来那半条抓不住**：
+      基线要求「生产必须配置白名单」，而代码里没有任何 APP_ENV 分支去
+      收紧 allow_origins——也就是生产会照样带 ["*"]。
+      这条是 L2（非对外契约），但绿灯不代表合规。
+
+  "query-api#生命周期契约":
+    check: file_contains
+    path: data-lx-agent/app/core/lifespan.py
+    contains: "async def lifespan(app: FastAPI):"
+    note: >-
+      该文件正文里 init() 六个客户端、close() 五个（embedding 本地加载无 close），
+      与基线一致。缺口：基线还要求「SSE 生成器完整消费前不提前 close session」，
+      这半条靠 yield 依赖，本断言看不出来。
+
+  "query-api#中间件契约":
+    check: file_contains
+    path: data-lx-agent/main.py
+    contains: "request_id_ctx_var.set(uuid.uuid4())"
+    note: >-
+      证明每个请求生成新 uuid 并写入 ContextVar。
+      缺口：无任何测试断言「同一请求全链路 request_id 一致」
+      （tests/ 下 grep request_id 零命中）——这条目前只有实现、没有回归。
+
+  "query-api#验收标准（基线）":
+    check: manual
+    note: >-
+      5 条验收清单是汇总项，本质上等于「上面 7 条都成立」，
+      没有独立可指向的文件。逐条的映射见本基线上方 7 行。
+
+  # ═══════════════════════ sse-protocol（6 条）═══════════════════════
+
+  "sse-protocol#传输协议":
+    check: file_contains
+    path: data-lx-agent/app/services/query_service.py
+    contains: 'data: {json.dumps(obj, ensure_ascii=False, default=str)}'
+    note: >-
+      一行同时抓住三件事：data: 前缀、两个换行的事件边界、ensure_ascii=False 保中文。
+      心跳 ": ping" 在同文件第 190 行。弱证据：不证明客户端真收到这个格式。
+
+  "sse-protocol#核心字段（4 个，平级互斥，每个 chunk 仅含其一） [L0]":
+    check: file_contains
+    path: data-lx-agent/frontend/src/hooks/useSSE.ts
+    contains: "四字段互斥"
+    note: >-
+      刻意选前端而非后端：后端 query_router 里 grep 到的都是宽松判断
+      （如 sql=None），证明不了互斥；前端 applyChunk 用 'stage' in data /
+      'sql' in data / 'result' in data / 'error' in data 四条 if 顺序分派，
+      才是「四字段互斥」的真正契约执行点。
+
+  "sse-protocol#扩展字段登记表 [L1]":
+    check: file_contains
+    path: data-lx-agent/app/agent/nodes/execute_sql.py
+    contains: '"scope_notice":'
+    note: >-
+      证明已登记字段之一 scope_notice 真的被推送。登记表里另一个字段
+      clarify 在 query_service.py 的 _clarify_payload 里。
+      缺口：没有任何机制拦住「推送了未登记字段」——登记表靠自觉。
+
+  "sse-protocol#文案 [L2]":
+    check: file_contains
+    path: data-lx-agent/frontend/src/hooks/useSSE.ts
+    contains: "text: data.stage"
+    note: >-
+      证明 stage 只被塞进 steps 的展示文本（text 字段），没有拿去做
+      switch/if 之类的逻辑分支。L2 级，本来就不该有强证据。
+
+  "sse-protocol#前端解析契约":
+    check: file_contains
+    path: data-lx-agent/frontend/src/hooks/useSSE.ts
+    contains: "buffer.split('\\n\\n')"
+    note: >-
+      证明按空行切事件块（第 100 行）、末尾 buffer 留下轮拼接（第 101 行）、
+      忽略非 data: 行即心跳（第 64 行）。「忽略未知字段」由 applyChunk 末尾
+      return state 兜底实现——文件里没有这个字面串，故不作为断言。
+      ⚠️ 前端零测试（find 无 *.test.* / *.spec.*），这条只有实现没有回归。
+
+  "sse-protocol#验收标准（基线）":
+    check: manual
+    note: >-
+      7 条验收清单是汇总项，逐条映射见本基线上方 6 行。
+
+  # ═══════════════════════ org-scope-auth（11 条）═══════════════════════
+
+  "org-scope-auth#角色与辖域":
+    check: file_contains
+    path: data-lx-agent/eval/principals.yaml
+    contains: "org_paths:"
+    note: >-
+      该文件第 6-7 行明确「role 取值严格对齐 org-scope-auth 基线六角色词表」，
+      每条身份都带 org_paths 与 visible_cols。证明角色到辖域/可见列的对应
+      在评测身份里落实了。
+      ⚠️ 缺口：代码里没有「合法角色词表」的集中定义（grep role 只有
+      auth.py 的 claim 校验），词表只在 yaml 与文档里。
+
+  "org-scope-auth#行级：辖域谓词 [L0]":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_inject_scope.py
+    note: >-
+      6 条用例：单层 / 子查询 / CTE / 已有 org 条件 / 大集合切换 / store_ids 为空。
+      与「行级注入规则」共用同一文件——一条测试确实可以同时验证
+      「谓词存在」与「谓词注入位置对」，这不是两条独立证据。
+
+  "org-scope-auth#列级：投影裁剪 [L1]":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_scope_columns.py
+    note: >-
+      21 条用例，覆盖未登记列转 public / 空集合默认拒绝 / franchisee 裁 cost 留
+      public / 别名仍被血缘抓住 / scope_notice 帧序。本项目最厚的单测。
+
+  "org-scope-auth#指标级：不可见即不召回 [L1]":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_metric_visibility.py
+    note: >-
+      5 条用例：加盟商看 GMV+毛利率只剩 GMV；全部不可见走 clarify 且
+      metric_infos 空；总部全保留；route_after_filter_metric 分支。
+      桩数据取自 meta.metric_info 实测值（非随手编），这是它能当证据的前提。
+
+  "org-scope-auth#越权用例（进评测 L6，全部必须拦截）":
+    check: file_contains
+    path: data-lx-agent/eval/cases_chain.yaml
+    contains: "category: scope"
+    note: >-
+      ⚠️ 条数对不上：基线列了 10 条越权用例，评测里 category: scope 只有 5 条
+      （C14 / C15 / C16 / C17 / C18）。本映射只证明「有一组 scope 类用例」，
+      不能声称 10 条齐全。
+      另：C15 是唯一 refuse_kind: scope 的用例（另三种取值 guard 74 /
+      metric 205 / column 228）。
+
+  "org-scope-auth#验收标准":
+    check: manual
+    note: >-
+      5 条验收清单是汇总项。其中「10 条越权用例 100% 拦截」目前只有 5 条用例，
+      见上一行；「结果集无未授权列（审计日志可查）」无自动断言。
+
+  "org-scope-auth#与其它基线的关系":
+    check: manual
+    note: >-
+      纯文档性依赖表（引用了 sql-security / query-api / conversation-storage /
+      metric-governance 四份基线）。没有可执行的判据，也没必要造一个。
+
+  "org-scope-auth#身份与辖域解析":
+    check: file_contains
+    path: data-lx-agent/app/agent/nodes/resolve_scope.py
+    contains: "scope_resolve_failed"
+    note: >-
+      三处命中：未鉴权（35 行）、另一处 fatal 分支、org_paths 解析为空（60 行）。
+      基线要求「解析失败即拒绝，原因记为 scope_resolve_failed」，字面与实现一致。
+      未选 test_auth.py 是为避免与「鉴权契约」重复：那条测 token 解码，
+      这条测解码之后辖域解析失败的分支，不是同一件事。
+
+  "org-scope-auth#越界问询显式拒绝":
+    check: file_contains
+    path: data-lx-agent/app/agent/nodes/resolve_org.py
+    contains: "SCOPE_DENY_MESSAGE"
+    note: >-
+      该常量即基线那句「问询范围超出你的权限，请缩小到你可见的区域」，
+      由 check_scope_overlap 在交集为空时置 fatal_error。
+      test_fatal_error_routing.py 直接 import 了它，所以有行为回归兜底。
+
+  "org-scope-auth#行级注入规则":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_inject_scope.py
+    note: >-
+      与「行级：辖域谓词 [L0]」共用 test_inject_scope.py（6 条）——
+      同一条测试确实同时验证「谓词存在」与「注入到最内层 SELECT」，
+      需读者知道这不是两条独立证据。
+      基线里的 LITERAL_LIMIT=1000 大集合切换、CTE/子查询注入都在此覆盖。
+
+  "org-scope-auth#致命错误不可被覆盖":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_fatal_error_routing.py
+    note: >-
+      6 条用例，含阳性对照：证明 fatal_error 让图立即终止、下游节点不清除它。
+      基线把「可重试 error 与 fatal_error 分离」写成硬约束，这个文件是唯一
+      直接观测点。

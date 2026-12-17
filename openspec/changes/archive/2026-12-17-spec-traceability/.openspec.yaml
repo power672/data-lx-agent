@@ -1,0 +1,5 @@
+schema: spec-driven
+# 本变更是**只增不改**：不修改任何基线的 requirement，
+# 只在 openspec/spec_verifiers.yaml 里补「需求 ↔ 证据」映射。
+# 因此声明 skip_specs，让 openspec 知道 `specs/` 下没有 delta 可归档。
+skip_specs: true

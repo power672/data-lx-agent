@@ -62,7 +62,7 @@
 
 ---
 
-## 二、迭代时间线（43 个归档变更）
+## 二、迭代时间线（44 个归档变更）
 
 ### 阶段一：2026-12-05 · 初建期（16 个）
 
@@ -94,7 +94,7 @@
 `baseline-consistency`（eval 退出码、recall 异常隔离、5 条探针）、
 `openspec-compliance`（9 份基线改写为 Requirement/Scenario，`archive` 可用）
 
-### 阶段四：2026-12-11 ~ 12-17 · 工具治理与权限加固（19 个）
+### 阶段四：2026-12-11 ~ 12-17 · 工具治理与权限加固（20 个）
 
 把"靠人"的地方变成"靠机器"：
 
@@ -116,7 +116,8 @@
 `non-additive-guard`（不可加度量检测：grain.yaml 声明 + SUM 非主表检查）、
 `absolute-time-parse`（日期字段写法模板：date_id/month_key/week_key 类型与示例）、
 `eval-coverage-2`（评测集 29→37 条；新增 result_set 判据）、
-`baseline-sync`（两份基线去数字：约束结构与字段，不约束条数与配比）
+`baseline-sync`（两份基线去数字：约束结构与字段，不约束条数与配比）、
+`spec-traceability`（25 条需求验证器映射 + 5 处契约违约记录）
 
 ---
 
