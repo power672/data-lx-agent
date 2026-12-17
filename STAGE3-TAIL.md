@@ -1,4 +1,3 @@
----
 # 第三阶段 · 三个缺陷的修复计划
 
 > **可删除的工作文档。** 三条全部收口后，把结论折进
@@ -64,7 +63,7 @@
 
 ---
 
-## 四、① non-additive-guard
+## 四、① non-additive-guard ✅ 已完成（2026-12-16）
 
 ### 4.1 现象（可复现）
 
@@ -163,7 +162,7 @@ SELECT SUM(t.target_gmv) FROM dws_store_day d JOIN fact_target t ON ...
 
 ---
 
-## 五、② absolute-time-parse
+## 五、② absolute-time-parse ✅ 已完成（2026-12-16）
 
 ### 5.1 现象（可复现）
 
@@ -247,7 +246,7 @@ C26 立刻不 flaky。**
 
 ---
 
-## 六、③ eval-coverage-2
+## 六、③ eval-coverage-2 🔄 进行中（9 条用例）
 
 ### 6.1 内容
 
