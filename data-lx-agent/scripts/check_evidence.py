@@ -39,6 +39,7 @@
 
 import argparse
 import asyncio
+import os
 import re
 import sys
 from pathlib import Path
@@ -140,11 +141,28 @@ def eval_pytest_collects(check: dict) -> tuple[bool, str]:
 
     import subprocess
 
+    # ⚠️ 判据 15：Windows 下 subprocess.run 必须显式 encoding="utf-8"。
+    # 这里比别处更危险——下面 `tail` 会把子进程输出的最后一行拼进失败消息，
+    # 而 pytest --collect-only 的输出里带测试文件路径与用例名（含中文），
+    # 不设 encoding 时：
+    #   ① 失败路径上 tail 变成一串 \ufffd，报「收集失败: \ufffd\ufffd…」，
+    #      看不出到底哪条用例收集炸了；
+    #   ② 更糟的是 `text=True` 默认 errors='strict'，解码一失败直接抛
+    #      UnicodeDecodeError——「收集失败」变成「脚本崩溃」，check_evidence
+    #      自己挂了，出问题的那条 spec 反而失去诊断信息。
+    # errors="replace" 让 ② 退化成 ①：宁可看到乱码，也不要脚本崩。
+    # env 里的 PYTHONIOENCODING 管**子进程怎么编码**，encoding= 管**父进程怎么
+    # 解码**，两端都要设（2026-12-17 实测：只设一端仍然乱码）。
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+
     proc = subprocess.run(
         [sys.executable, "-m", "pytest", str(p), "--collect-only", "-q"],
         cwd=str(ROOT),
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
         timeout=120,
     )
     out = (proc.stdout or "") + (proc.stderr or "")

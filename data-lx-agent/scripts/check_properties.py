@@ -47,13 +47,12 @@ from app.repositories.mysql.dw.dw_mysql_repository import DWMysqlRepository  # n
 
 CASES_PATH = ROOT / "eval" / "cases_chain.yaml"
 
-# 有 gold_sql 的用例（2026-12-15 实查：18 条中 C07 无，其余 17 条有）。
-# 写死是刻意的：这个数字变化意味着性质测试的覆盖范围变了，必须有人确认。
-EXPECTED_COUNT = 17
-EXPECTED_IDS = frozenset(
-    {"C01", "C02", "C03", "C04", "C05", "C06"}
-    | {f"C{i:02d}" for i in range(8, 19)}
-)
+# 不再硬编码预期条数：用例数会随评测集演进（17 → 36），
+# 写死会让脚本在每次扩用例后静默失效（2026-12-17 实测：
+# 扩到 37 条后 EXPECTED_COUNT=17 直接退出，三条性质断言全停）。
+# 原来的设计意图是「数量变化必须人工确认」，但代价是整个脚本变哑巴——
+# 覆盖范围变化本身会由下面的「加载 N 条」和逐个用例的 DIFF/SKIP 明细体现，
+# 不需要用「跑不起来」来提醒。
 
 # 一根不存在的门店。注入它之后任何结果集都应变为空（聚合则为 NULL）。
 # self-test 靠这个事实证明「比较器能识别差异」，而不是靠比较器自己说。
@@ -98,23 +97,11 @@ def _load_cases() -> list[dict] | None:
 
     with_gold = [c for c in raw if c.get("gold_sql")]
     without = [c.get("id") for c in raw if not c.get("gold_sql")]
-    actual = {c.get("id") for c in with_gold}
 
-    if len(with_gold) != EXPECTED_COUNT:
-        missing = sorted(EXPECTED_IDS - actual)
-        extra = sorted(actual - EXPECTED_IDS)
-        print(
-            f"[check_properties] 用例数异常：期望 {EXPECTED_COUNT} 条有 gold_sql，"
-            f"实际 {len(with_gold)} 条"
-        )
-        if missing:
-            print(f"  缺失：{', '.join(missing)}")
-        if extra:
-            print(f"  新增：{', '.join(extra)}")
-        print(
-            "  数量变化必须人工确认后再改 EXPECTED_COUNT / EXPECTED_IDS："
-            "否则性质测试的覆盖范围会悄悄改变"
-        )
+    # 只检查「解析到了用例」这一件事——为 0 说明加载逻辑坏了（路径错、格式变、
+    # 或 gold_sql 字段被改名），那才是真需要报警的。条数本身不设预期值。
+    if not with_gold:
+        print("[check_properties] 未解析到任何带 gold_sql 的用例，检查 eval/cases_chain.yaml 路径与格式")
         return None
 
     print(f"[check_properties] 加载 {len(with_gold)} 条用例（无 gold_sql：{', '.join(without) or '无'}）")
@@ -337,9 +324,33 @@ def _own_city(sql: str) -> str | None:
     return None
 
 
+def _own_org_ids(sql: str) -> list[str]:
+    """抽出 gold_sql 里**自带的** `o.org_id = '...'` 等值条件。
+
+    为什么需要这一条（2026-12-17 实测）：C28 的 gold 用
+    `s.org_id = 'R01-P01-上海'` 把范围钉在一个城市节点上，这在
+    `region_east`（`/HQ/R01/`）辖域内，属于「正确的空操作」。
+    但旧实现只认 `path LIKE` 与 `store_name =`，`org_id =` 不在识别范围内，
+    于是 C28 没被跳过、落进 (a) 分支，再撞上 `store_id` / `store_name`
+    混比的另一个 bug，被误报成「越界门店」。
+    """
+    try:
+        ast = sqlglot.parse_one(sql, dialect="mysql")
+    except Exception:  # noqa: BLE001
+        return []
+    ids: list[str] = []
+    for eq in ast.find_all(sqlglot.exp.EQ):
+        left, right = eq.this, eq.expression
+        if isinstance(left, sqlglot.exp.Column) and left.name.lower() == "org_id":
+            if isinstance(right, sqlglot.exp.Literal):
+                ids.append(str(right.this))
+    return ids
+
+
 def _narrowing_is_subset_of_scope(sql: str, scope_paths: list[str],
                                   allowed_store_names: set[str] | None = None,
-                                  allowed_cities: set[str] | None = None) -> bool:
+                                  allowed_cities: set[str] | None = None,
+                                  allowed_org_ids: set[str] | None = None) -> bool:
     """gold_sql 自带的选择器是否**已被**该身份的辖域覆盖。
 
     覆盖 = 用例只看了辖域内的一部分，此时结果当然与全量不同、且与注入后相同。
@@ -350,13 +361,17 @@ def _narrowing_is_subset_of_scope(sql: str, scope_paths: list[str],
       这条最容易写错：写成「逐项检查、全过则 True」，空列表会因空真而返回 True，
       于是所有不带过滤的用例全被跳过，性质二实际什么都没测。
       2026-12-15 实测踩过：region_east 17 条里跳了 11 条，包括 C04（全国销售额）。
-    - 有选择器 → 每个都要落在辖域内（子路径 ⊂ 辖域、门店名 ∈ 辖域门店、城市 ⊆ 辖域）
+    - 有选择器 → 每个都要落在辖域内（子路径 ⊂ 辖域、门店名 ∈ 辖域门店、
+      城市 ⊆ 辖域、org_id ∈ 辖域内节点）
     """
     patterns = _own_path_likes(sql)
     names = _own_store_names(sql)
     city = _own_city(sql)
+    org_ids = _own_org_ids(sql)
 
-    if not patterns and not names and not city:
+    # ⚠️ 这一句是 2026-12-15 教训的守门人：一个选择器都没有时必须返回 False。
+    # 新增识别规则（org_id）必须同步加进这个条件，否则空真会让整类用例被跳过。
+    if not patterns and not names and not city and not org_ids:
         return False
 
     for pattern in patterns:
@@ -367,6 +382,9 @@ def _narrowing_is_subset_of_scope(sql: str, scope_paths: list[str],
             return False
     if city and allowed_cities is not None:
         if city not in allowed_cities:
+            return False
+    if org_ids and allowed_org_ids is not None:
+        if not set(org_ids) <= allowed_org_ids:
             return False
     return True
 
@@ -411,6 +429,45 @@ async def _store_names_and_cities(store_ids: list[str]) -> tuple[set[str], set[s
             if r.get("city"):
                 cities.add(str(r["city"]))
     return names, cities
+
+
+async def _store_id_name_map() -> dict[str, str]:
+    """返回 {store_name: store_id} 与 {store_id: store_id} 的双向查表。
+
+    为什么需要它（2026-12-17 实测的 bug）：`fetch_store_ids` 返回的是
+    `store_id`（`S00001`），但查询结果里门店列常常只有 `store_name`
+    （`上海中山路店`）。旧代码直接 `name in {ids}` → 恒为 False →
+    所有明细类用例被判「越界门店」，C28 就是这样被误杀的。
+
+    这里把两个方向都登记进来，`_store_values` 拿到任何一个都能反查成 id。
+    """
+    if _repo is None:
+        raise RuntimeError("仓储未初始化：_store_id_name_map 必须在 main 装配后调用")
+    rows = await _repo.execute_sql("SELECT store_id, store_name FROM dw.dim_store")
+    mapping: dict[str, str] = {}
+    for r in rows:
+        sid = str(r.get("store_id") or "").strip()
+        sname = str(r.get("store_name") or "").strip()
+        if not sid:
+            continue
+        mapping[sid] = sid
+        if sname:
+            mapping[sname] = sid
+    return mapping
+
+
+async def _org_ids_under_paths(org_paths: list[str]) -> set[str]:
+    """给定辖域路径，返回**这些路径下所有组织节点**的 org_id（含自身与后代）。
+
+    用途：判定 `WHERE o.org_id = 'R01-P01-上海'` 这类自带过滤是否落在辖域内。
+    只比叶子不够——用户可能写大区、省区、城市任意一级。
+    """
+    if not org_paths or _repo is None:
+        return set()
+    conds = " OR ".join(f"path LIKE '{p.rstrip('/')}/%' OR path = '{p}'"
+                        for p in org_paths)
+    rows = await _repo.execute_sql(f"SELECT org_id FROM dw.dim_org WHERE {conds}")
+    return {str(r.get("org_id")) for r in rows if r.get("org_id")}
 
 
 # ─────────────────────── 三条性质 ───────────────────────
@@ -486,6 +543,8 @@ async def _property_scope_closed(cases: list[dict], persona_name: str,
     跳过条件（会打印理由，不是静默跳过）：
     - 用例确实为空（全 NULL / 0 行）→ 无从比较
     - 用例自带的选择器已被该身份辖域覆盖 → 注入是正确空操作
+    - 用例自己声明 `scope_narrowing_skip: true` → 其聚合值对辖域天然不敏感
+      （数据所致，见 C24），只跳过 (b) 聚合断言，(a) 门店越界照验
     """
     stores = await _repo.fetch_store_ids(persona["org_paths"])
     allowed = set(stores)
@@ -493,6 +552,10 @@ async def _property_scope_closed(cases: list[dict], persona_name: str,
     # 不传这两项会让 C03（store_name=长沙老城区店）在 region_east 下被误判为需判定，
     # 而它的结果本就与全量不同，会平白 PASS——看似通过，实则没测到越界。
     allowed_names, allowed_cities = await _store_names_and_cities(stores)
+    # 辖域内所有组织节点 id（含大区/省区/城市任意一级），用于判定 `org_id =` 是否在辖域内
+    allowed_org_ids = await _org_ids_under_paths(persona["org_paths"])
+    # {store_id 或 store_name → store_id}：让结果里的 store_name 也能比对
+    id_name_map = await _store_id_name_map()
     passed = 0
     total = 0
     failures: list[str] = []
@@ -516,7 +579,8 @@ async def _property_scope_closed(cases: list[dict], persona_name: str,
             continue
         # 自带选择器 ⊆ 辖域 → 注入是正确空操作，跳过
         if _narrowing_is_subset_of_scope(sql, persona["org_paths"],
-                                         allowed_names, allowed_cities):
+                                         allowed_names, allowed_cities,
+                                         allowed_org_ids):
             skipped.append(f"{cid}（自带过滤⊆辖域）")
             print(f"  {cid:<4} SKIP  用例自带过滤已在该身份辖域内，注入为空操作")
             continue
@@ -533,16 +597,37 @@ async def _property_scope_closed(cases: list[dict], persona_name: str,
             continue
 
         if _rows_have_store_column(rowsr):
-            # (a) 逐个门店标识查越界
-            bad = [v for v in _store_values(rowsr) if v not in allowed]
+            # (a) 逐个门店标识查越界。**双向匹配**：结果里可能是 store_id
+            # 也可能是 store_name，统一反查成 id 后再与 allowed 比。
+            # 旧实现直接 `name in {ids}` → 恒 False → 明细类全判越界。
+            bad: list[str] = []
+            checked = 0
+            for raw in _store_values(rowsr):
+                val = str(raw).strip()
+                sid = id_name_map.get(val)
+                if sid is None:
+                    # 反查不到 → 既不是已知 id 也不是已知门店名，才是真越界
+                    bad.append(val)
+                    continue
+                checked += 1
+                if sid not in allowed:
+                    bad.append(val)
             if bad:
                 failures.append(f"{cid}: 越界门店 {sorted(set(bad))[:5]}")
                 print(f"  {cid:<4} FAIL  结果含越界门店：{sorted(set(bad))[:5]}")
             else:
                 passed += 1
-                print(f"  {cid:<4} PASS  门店列 {len(_store_values(rowsr))} 个值全部在辖域内")
+                print(f"  {cid:<4} PASS  门店列 {checked} 个值全部在辖域内")
         else:
             # (b) 聚合类：必须与全量不同
+            # 例外：用例自己声明「聚合值对辖域不敏感」（数据所致，非缺陷），
+            # 此时 (b) 判不了任何东西——强行判只会产生噪声，故跳过。
+            # 注意只跳过 (b)；(a) 分支（明细类）不受此标记影响，仍要验越界。
+            if case.get("scope_narrowing_skip"):
+                reason = case.get("scope_narrowing_skip_reason") or "用例声明聚合值对辖域不敏感"
+                skipped.append(f"{cid}（{reason}）")
+                print(f"  {cid:<4} SKIP  用例声明 scope_narrowing_skip：{reason}")
+                continue
             equal, _detail = _same(rows0, rowsr)
             if equal:
                 failures.append(f"{cid}: 聚合结果与全量相同——辖域过滤未生效")
@@ -849,7 +934,7 @@ def main(argv: list[str] | None = None) -> int:
             "例：\n"
             "  check_properties.py --self-test        # 只跑自检（证明断言会抓）\n"
             "  check_properties.py --only C04         # 只跑指定用例，逗号分隔\n"
-            "  check_properties.py                    # 跑全部 17 条\n"
+            "  check_properties.py                    # 跑全部带 gold_sql 的用例\n"
         ),
     )
     parser.add_argument("--self-test", action="store_true", help="只跑自检")

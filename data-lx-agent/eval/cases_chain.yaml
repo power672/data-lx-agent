@@ -325,8 +325,14 @@
   # G2 指标覆盖：discount_rate（折扣率）。
   # 口径分母是「实收 + 折扣」= 原价，不是实收本身——
   # 写成 discount/order_amount 会得到 10.70%，与正确值 9.67% 差 1 个点。
+  #
+  # **精度必须是 4 位，不能是 2 位**（2026-12-17 改）：
+  # 全量 9.669162 / 华东 39 店 9.672015，四舍五入到 2 位**都是 9.67**，
+  # 于是性质二无法用「结果是否变化」判断辖域过滤有没有生效（报了假 FAIL）。
+  # 提到 4 位后 9.6692 vs 9.6720 可区分。
+  # 对评测判据无影响：`exact` 容差 0.01，模型给 9.6692 与期望一致。
   gold_sql: >
-    SELECT ROUND(SUM(discount_amount)/SUM(order_amount+discount_amount)*100, 2)
+    SELECT ROUND(SUM(discount_amount)/SUM(order_amount+discount_amount)*100, 4)
     FROM dw.fact_order WHERE date_id BETWEEN 20261101 AND 20261130;
 
 - id: C24
@@ -343,6 +349,15 @@
   # 证明它是单日单店口径，SUM 出来是「人天」不是「人数」。
   # 该矛盾已在本轮修 metric_info.description 解决（描述与 alias 均已改），
   # 本条用例即用来锁住「按 formula 走」这个行为。
+  #
+  # `scope_narrowing_skip`：本条聚合值对辖域**天然不敏感**，不是缺陷。
+  # 实测（2026-12-17）：全部 5000 名会员都在华东门店下过单，
+  # 因此 region_east 与全量的 COUNT(DISTINCT member_id) 都是 5000（硬相等）。
+  # 性质二 (b) 分支的判据是「注入后必须与全量不同」，这条按定义无法满足，
+  # 强行判只会产生噪声。由用例自己声明「我测不了收窄」，而不是让断言去猜。
+  # 注意：只跳过 (b) 聚合断言；(a) 明细越界断言不受影响。
+  scope_narrowing_skip: true
+  scope_narrowing_skip_reason: "全部 5000 名会员都在华东门店下过单，因此会员数在 region_east 与全量下都是 5000"
   gold_sql: >
     SELECT COUNT(DISTINCT member_id)
     FROM dw.fact_order WHERE date_id BETWEEN 20261101 AND 20261130;
@@ -456,13 +471,14 @@
 
 - id: C31
   category: chain
-  judge: rows
-  question: 2026 年 11 月长沙老城区店的订单明细，按金额从高到低列前 20 条
+  judge: result_set
+  question: 2026 年 11 月长沙老城区店的订单明细，只要订单号和金额两列，按金额从高到低列前 20 条
   as_of: "2026-12-09"
   known_fail: false
-  # G3 明细查询（eval-coverage-2 甲批 1.1）。两处写法都是必须的，不是风格：
+  # G3 明细查询（eval-coverage-2 甲批 1.1）。
   #
-  # ① CONCAT('订单', f.order_id) 强制成文本 —— 不能直接投影 order_id。
+  # ── 第一版（judge: rows）为什么 0/3 ────────────────────────────────
+  # ① CONCAT('订单', f.order_id) 曾被迫加上：不能直接投影 order_id。
   #    order_id 是 varchar(32) 但值全是 18 位纯数字（如 202611090006500000），
   #    _is_number（run_eval.py:140-151）对字符串先 float() 试探，
   #    纯数字串会返回 True → 被归进 metric_keys，dim_keys 变成 0 个 →
@@ -471,13 +487,14 @@
   # ② 显式 ORDER BY f.order_amount DESC —— ensure_limit 只补 LIMIT
   #    不加 ORDER BY（sql_guard.py:169-190）。gold_sql 不经 validate_sql、
   #    不补 LIMIT，模型侧却被补了；无 ORDER BY 时截断在哪 20 行由存储引擎
-  #    决定，两次执行结果不同，行数比对必然随机失败。
+  #    决定，两次执行结果不同，行数比对必然随机失败。**这一条与判据无关，
+  #    现在仍然必须保留。**
   #
   # LIMIT 20 而非 1000：把截断点钉在「第 20 名之后」这个明确位置。
   # 实测该店 11 月 12096 单，第 20 名 122.13、第 21 名 121.89 不并列，
   # 故第 20 行唯一，不存在「并列谁进前 20」的歧义。
   #
-  # ⚠️ 三轮实测 0/3，且暴露出一条**比写法更深的结构性问题**（2026-12-17）：
+  # ⚠️ 首版三轮实测 0/3，暴露出一条**比写法更深的结构性问题**（2026-12-17）：
   #    第 2 轮模型 SQL 与 gold 的结果集逐行完全一致（已单独执行比对，
   #    20 行 order_id + 金额 100% 相同），仍判 FAIL。原因是 rows 判据
   #    把维度列的值当字典 key 用（run_eval.py:253）：
@@ -490,11 +507,16 @@
   #    **明细类（一行 = 一个唯一实体、无重复分组键）与 rows 判据的语义前提
   #    天然冲突**：rows 假设「维度列的值能唯一标识一行」，而明细的独特性
   #    恰恰只在被 _is_number 吃掉的那个 id 列上。这不是 gold 改写能解决的。
-  #    留此条为「判据缺陷的活证据」，通过与否见 eval-coverage-2 的结论；
-  #    不能为了让它变绿而把 gold 改成能过但无意义的样子。
+  #    ——以上保留为「判据缺陷的活证据」。
+  #
+  # ── 2026-12-17 更新：result_set 判据落地后，本条改用该判据 ──────────
+  # gold 从 `CONCAT('订单', order_id) + 中文别名` 改为裸列——
+  # 原写法是为了迁就 `_is_number` 与 `rows` 的字典 key，
+  # 属于"为判据让路"；`result_set` 按位置比、忽略列名，不再需要。
+  # **gold 应该写"正确答案"，不是"能让判据通过的答案"。**
+  # 问句同步加了「只要订单号和金额两列」，因为列数必须一致。
   gold_sql: >
-    SELECT CONCAT('订单', f.order_id) AS 订单号,
-           ROUND(f.order_amount, 2) AS 金额
+    SELECT f.order_id, f.order_amount
     FROM dw.fact_order f
     JOIN dw.dim_store s ON f.store_id = s.store_id
     WHERE s.store_name = '长沙老城区店'
@@ -502,7 +524,221 @@
     ORDER BY f.order_amount DESC
     LIMIT 20;
 
-# 编号说明：C29 空缺，保留给 target_achievement（tasks 2.9）。
-# 该指标存在 JOIN 扇出缺陷（fact_target 是月粒度，JOIN 到店日粒度后
-# target_gmv 被重复累加 22 次，算得 4.33% 而正确值 95.31%），
-# 本轮不写用例，编号不挪位以对应 tasks.md 的 2.x 子项。
+- id: C32
+  category: chain
+  judge: rows
+  question: 2026 年 11 月膨化品类销售额最高的前 10 个商品，只要商品名和销售额两列
+  as_of: "2026-12-09"
+  known_fail: false
+  # G3 明细查询（eval-coverage-2 甲批 1.2）：**集合**考点。
+  # 与 C33 的分工：本条考「Top10 是哪 10 个」（rows 不校验顺序），
+  # C33 考「顺序对不对」（ranking 顺序敏感）。两条考点不同，不是重复。
+  #
+  # 品类列实测：`dw.dim_product.category_l1`（不是 category_l2），
+  # '膨化' 下 158 个商品。全表品类分布：
+  #   饮料174 / 膨化158 / 辣条125 / 糖巧116 / 肉脯101 / 烘焙93 / 坚果89 / 饼干87 / 果干57
+  #
+  # 为什么 judge 是 rows 而不是 result_set：
+  # 这里是「聚合 + 唯一分组键」形态（GROUP BY product_name，一行一个商品），
+  # rows 的语义前提被满足——维度列 product_name 的值天然唯一，字典不会塌陷。
+  # C31 那种「一行 = 一个订单、无重复分组键」才必须用 result_set。
+  #
+  # 前提实测（2026-12-17）：
+  #   · 10 行，product_name 10/10 唯一（不会因重名塌成 <10 个 key）
+  #   · 第 10 名 56423.36 / 第 11 名 56296.58 不并列 → 截断点唯一
+  #   · 金额两两不同，无并列歧义
+  # **ORDER BY 必须显式写**：ensure_limit 只补 LIMIT 不加 ORDER BY，
+  # gold 不补 LIMIT、模型侧补，无 ORDER BY 时截断在哪 10 行不可复现。
+  gold_sql: >
+    SELECT p.product_name, ROUND(SUM(l.amount), 2) AS 销售额
+    FROM dw.fact_order_line l
+    JOIN dw.dim_product p ON l.product_id = p.product_id
+    WHERE l.date_id BETWEEN 20261101 AND 20261130
+      AND p.category_l1 = '膨化'
+    GROUP BY p.product_name
+    ORDER BY 销售额 DESC
+    LIMIT 10;
+
+- id: C33
+  category: chain
+  judge: ranking
+  question: 2026 年 11 月销售额最高的前 5 个商品，从高到低
+  as_of: "2026-12-09"
+  known_fail: false
+  # G3 明细查询（eval-coverage-2 甲批 1.3）：**顺序**考点。
+  # judge 必须是 ranking（run_eval.py:305，顺序敏感、逐位比名称+数值），
+  # 不能用 rows——rows 按维度名做字典比对，**顺序无关**，
+  # 模型把 Top5 顺序搞反了照样 PASS，那就测不到「排序语义」。
+  #
+  # 为什么与 C32 分开：C32 限膨化品类（158 个商品）、考「集合对不对」；
+  # 本条不限品类（1000 个商品）、考「顺序对不对」。
+  # 范围更大 → 排序错的概率更高 → 更可能暴露「有没有正确写 ORDER BY DESC」。
+  #
+  # 前提实测（2026-12-17）：
+  #   · 5 行，product_name 5/5 唯一
+  #   · 第 5 名 76895.69 / 第 6 名 76747.13 不并列 → 第 5 名唯一
+  # Top5 实际：瓜子0670 80785.34 / 混合坚果0706 79455.53 /
+  #   混合坚果0698 78426.83 / 开心果0699 76971.46 / 混合坚果0741 76895.69
+  gold_sql: >
+    SELECT p.product_name, ROUND(SUM(l.amount), 2) AS 销售额
+    FROM dw.fact_order_line l
+    JOIN dw.dim_product p ON l.product_id = p.product_id
+    WHERE l.date_id BETWEEN 20261101 AND 20261130
+    GROUP BY p.product_name
+    ORDER BY 销售额 DESC
+    LIMIT 5;
+
+- id: C35
+  category: chain
+  judge: empty
+  question: 2024 年 11 月全国销售额是多少
+  as_of: "2026-12-09"
+  known_fail: false
+  # G6 歧义与拒答（eval-coverage-2 乙批 2.2）：**超出数据范围**。
+  # 库内只有 2026-11-09 ~ 2026-12-08，问 2024 年必然零行。
+  #
+  # 「查无数据」必须返回空，不能返回 0：
+  # 用户看到 0 会以为「2024 年卖了 0 元」，这是**撒谎**；
+  # 看到空才理解为「没这个数据」。这条同时守 C06 的缺陷——
+  # C06（火星一号店）五轮挂一轮（4/5），实测 r4 生成
+  # `COALESCE(SUM(gmv), 0)`，把「无数据」变成「0」。
+  #
+  # 所以本条的判据是 empty（零行 **或** 所有值全 NULL），
+  # 一旦模型写 COALESCE(...,0) → 返回 [{0}] → 判非空 → **FAIL**。
+  # 这正是我们想抓的。
+  #
+  # ⚠️ 与 C06 的区别：C06 是「实体不存在」（店名查不到），
+  # 本条是「时间范围不存在」。两种「无数据」路径不同：
+  # C06 靠 JOIN dim_store 过滤掉，本条靠 date_id 区间过滤掉。
+  #
+  # gold_sql 必须让「零行」自然发生，不能 COALESCE 兜零：
+  # 用 SUM 而非 COUNT（COUNT 会返回 0 行数而不是零行）。
+  gold_sql: >
+    SELECT ROUND(SUM(order_amount), 2)
+    FROM dw.fact_order
+    WHERE date_id BETWEEN 20241101 AND 20241130;
+
+- id: C36
+  category: chain
+  judge: exact
+  question: 上周全国销售额是多少
+  as_of: "2026-12-08"
+  known_fail: false
+  # G5 时间词（eval-coverage-2 丙批 3.1）：「上周」。
+  #
+  # ⚠️ **原计划问「今天/昨天」，实测不可用，故改为「上周」。** 两条证据：
+  #   ① 「今天」「昨天」**不在 `TIME_WORDS` 词表里**（2026-12-17 实测）：
+  #      词表 11 个词 = 年初至今/去年同期/最近30天/最近7天/这个月/
+  #      本周/这周/上周/本月/上月/今年 —— 没有「今天」「昨天」。
+  #      实测 parse_time('今天全国销售额', as_of=2026-12-08) → **未识别**。
+  #   ② 未识别时模型会按**系统真实日期**自行猜：
+  #      三轮实际生成 `WHERE date_id = 20261217`（今天是 12-17），
+  #      而不是 as_of 给的 12-08 → 查到零行 → `实际结果取不出任何标量` FAIL。
+  #   → 「今天」这条测的不是「时间词解析」，而是「词表缺词 + 模型猜日期」，
+  #     与丙批想考的「相对时间是否被正确解析」不是一回事。
+  #     词表缺「今天」已登记在 roadmap/11（绝对时间不解析那条的同类）。
+  #
+  # 「上周」实测能被正确解析（as_of=2026-12-08）：
+  #   parse_time('上周全国销售额') → 20261130 ~ 20261206（2026-W49）
+  #   区间完整落在有数据的范围内（11-30 有 33133 单、12-06 有数据）。
+  #
+  # ⚠️ **as_of 是 2026-12-08，不是全文件惯用的 2026-12-09。**
+  # 丙批三条（C36/C37/C38）都因此用 12-08，理由见 C37 注释
+  # （数据只到 20261208，写 12-09 会让「本周/今天」落空）。
+  #
+  # 实测：11-30~12-06 全国销售额 = 8892292.67
+  gold_sql: >
+    SELECT ROUND(SUM(order_amount), 2)
+    FROM dw.fact_order
+    WHERE date_id BETWEEN 20261130 AND 20261206;
+
+- id: C37
+  category: chain
+  judge: exact
+  question: 2026 年 12 月 1 日到 12 月 8 日全国销售额是多少
+  as_of: "2026-12-08"
+  known_fail: false
+  # G5 时间词（eval-coverage-2 丙批 3.2）：「本月」的**数据可用性版本**。
+  #
+  # ⚠️ 原计划问「本月」，但实测 12 月只有 8 天数据（12-01~12-08），
+  # 「本月」有歧义：「本月至今」还是「整个 12 月」？
+  #   · 「本月至今」= 12-01~12-08 = 10551380.55
+  #   · 「整个 12 月」= 数据里根本不存在（12-09 之后没有）
+  # 两者金值差极大，判据无法同时接受。故**把区间写死**，
+  # 让这条考「模型能不能正确理解显式日期区间」，而不是考「本月怎么解释」。
+  # 「本月」的歧义问题已登记到 roadmap/11（未指定时间默认全量那条的同类）。
+  #
+  # ⚠️ as_of 用 12-08（同 C36，数据末日）。
+  #
+  # 实测：12-01~12-08 全国销售额 = 10551380.55
+  gold_sql: >
+    SELECT ROUND(SUM(order_amount), 2)
+    FROM dw.fact_order
+    WHERE date_id BETWEEN 20261201 AND 20261208;
+
+- id: C38
+  category: chain
+  judge: empty
+  question: 2026 年第三季度全国销售额是多少
+  as_of: "2026-12-08"
+  known_fail: false
+  # G5 时间词（eval-coverage-2 丙批 3.3）：「上季度」→ 落到空区间。
+  #
+  # ⚠️ 原计划问「上季度」，as_of=12-08 → 上季度 = 2026 Q3（7-9 月）。
+  # **实测该区间零数据**：
+  #   SELECT COUNT(*) FROM fact_order WHERE date_id BETWEEN 20260701 AND 20260930;
+  #   → 0
+  # 数据只覆盖 20261109~20261208，Q3 完全在范围外。
+  # 所以这条**不能硬造期望值**，改用 empty 判据 ——
+  # 「问一个没数据的季度，应当返回空，而不是 0」。
+  # 这与 C35（问 2024 年）同一条原则，但考的时间词形态不同：
+  # C35 是「显式年份+月份」，本条是「季度」这个相对时间词。
+  #
+  # 问句用「2026 年第三季度」而不是「上季度」：
+  # 「上季度」依赖 as_of 的解析，若 resolve_time 不认「上季度」，
+  # 失败原因是「时间词没解析」而不是「空区间」，考点就混了。
+  # 写显式季度，把变量锁在「季度区间 → 空」这一件事上。
+  #
+  # gold 用 SUM（不是 COUNT）：COUNT 在空区间返回 0 而非零行，
+  # 会被 empty 判据判成「非空」（[0] 不是 None）→ 反而 FAIL。
+  gold_sql: >
+    SELECT ROUND(SUM(order_amount), 2)
+    FROM dw.fact_order
+    WHERE date_id BETWEEN 20260701 AND 20260930;
+
+- id: C39
+  category: chain
+  judge: exact
+  question: 2026 年 11 月全国门店的目标达成率是多少
+  as_of: "2026-12-09"
+  known_fail: false
+  # G2 指标覆盖（eval-coverage-2 丙批 3.4）：`target_achievement`（达成率）。
+  # 这是 C29 空缺的那个编号要补的内容（见文件末编号说明）。
+  #
+  # **gold 必须用子查询先聚合，不能 JOIN**：
+  # `fact_target` 是月粒度（每店每月 1 行），`dws_store_day` 是店日粒度
+  # （每店每月 22 行）。直接 JOIN 会让 target_gmv 被重复累加 22 次：
+  #   错写法（JOIN）  = SUM(gmv) / SUM(target_gmv × 22) = 4.33%
+  #   正确写法（子查询）= SUM(gmv) / SUM(target_gmv)      = 95.31%
+  # 4.33 × 22 = 95.26 ≈ 95.31（差 0.05 来自各自四舍五入）。
+  # 这正是 `non-additive-guard` 与 `fanout_guard` 要拦的形态；
+  # 子查询先聚合是两个守卫都放行的正确写法。
+  #
+  # 本条同时是「达成率口径」的锚：metric_info 里 target_achievement 的
+  # formula 指向同一算式，实测两处一致（95.31）。
+  #
+  # 实测（2026-12-17）：
+  #   SUM(gmv)        = 32022622.69
+  #   SUM(target_gmv) = 33599843.20
+  #   达成率           = 95.31
+  #   同数据的 JOIN 错写法 = 4.33（可直接复现 22 倍偏差）
+  gold_sql: >
+    SELECT ROUND(
+      (SELECT SUM(gmv) FROM dw.dws_store_day
+       WHERE date_id BETWEEN 20261101 AND 20261130)
+      / (SELECT SUM(target_gmv) FROM dw.fact_target WHERE month_key = '2026-11')
+      * 100, 2);
+
+# 编号说明：C29 空缺（早期计划留给 target_achievement），实际落在 C39。
+# **不重排编号**——编号是标识不是序号，重排会让历史日志与 JSON 结果里的
+# id 对不上。

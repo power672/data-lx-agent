@@ -9,6 +9,7 @@
 """
 
 import inspect
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -28,13 +29,24 @@ def tools():
 
 
 def _run(*args: str) -> subprocess.CompletedProcess:
-    """以子进程方式跑 tools.py，测真实的 argparse 行为（含 --help 退出码）。"""
+    """以子进程方式跑 tools.py，测真实的 argparse 行为（含 --help 退出码）。
+
+    判据 15：Windows 下 subprocess.run 必须显式 encoding="utf-8"。
+    这里 encoding/errors 早就有了，缺的是 env——**单端设了、另一端没设，
+    等于赌子进程恰好只写 ASCII**。现在能过，只是因为断言碰巧不含中文
+    （参数字面量、退出码都是 ASCII）。一旦有人给某个子命令加一句中文
+    help 文本、或让它 echo 中文错误，父进程这边的解码就会开始吐 \\ufffd，
+    而且 text=True 默认 errors='strict' 会直接抛 UnicodeDecodeError。
+    PYTHONIOENCODING 管子进程怎么编码，encoding= 管父进程怎么解码。
+    """
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     return subprocess.run(
         [sys.executable, str(SCRIPTS_DIR / "tools.py"), *args],
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
+        env=env,
         timeout=120,
     )
 

@@ -62,7 +62,7 @@
 
 ---
 
-## 二、迭代时间线（41 个归档变更）
+## 二、迭代时间线（42 个归档变更）
 
 ### 阶段一：2026-12-05 · 初建期（16 个）
 
@@ -94,7 +94,7 @@
 `baseline-consistency`（eval 退出码、recall 异常隔离、5 条探针）、
 `openspec-compliance`（9 份基线改写为 Requirement/Scenario，`archive` 可用）
 
-### 阶段四：2026-12-11 ~ 12-16 · 工具治理与权限加固（17 个）
+### 阶段四：2026-12-11 ~ 12-17 · 工具治理与权限加固（18 个）
 
 把"靠人"的地方变成"靠机器"：
 
@@ -114,7 +114,8 @@
 `judge-normalize`（判据归一化：门店编号→名称、known_fail 复核期限）、
 `eval-coverage`（评测集 18→29 条；修 6 处元数据与口径缺陷）、
 `non-additive-guard`（不可加度量检测：grain.yaml 声明 + SUM 非主表检查）、
-`absolute-time-parse`（日期字段写法模板：date_id/month_key/week_key 类型与示例）
+`absolute-time-parse`（日期字段写法模板：date_id/month_key/week_key 类型与示例）、
+`eval-coverage-2`（评测集 29→37 条；新增 result_set 判据）
 
 ---
 
@@ -157,11 +158,13 @@
 | 数据 | 14 张链式表；118 万单 / 543 万行 |
 | 指标 | 24 个（17 启用） |
 | 节点 | 17 个 |
-| 评测 | 29 条护栏 28/28 |
+| 评测 | 37 条护栏 36/36 |
 
-> 28/28 不含 C13：它是 known_fail（生成侧 flaky，已被 fanout_guard 拦下），
+> 36/36 不含 C13：它是 known_fail（生成侧偶尔写
+> `JOIN dim_date ON month_key` 触发扇出被守卫拦下），
 > 报告单独记录、不进分母、不影响退出码。
-> C26（坪效）是 flaky 4/5：按 3 轮多数判 PASS 计入分子，
-> 但失败是 `date_id` 字符串字面量恒假导致空结果，非口径问题，tasks 2.6 未勾。
-> 补完 7 处时间字段类型标注后仍是 4/5：4 次走月表绕开 `date_id` 全对，
-> 唯一踩到 `date_id` 的一轮仍写日期字符串——类型标注是消极约束，缺正向模板。
+> flaky 3 条（C31 / C35 / C39，均 2/3，按 3 轮多数判 PASS 计入分子）：
+> C31 把 `fact_order.order_amount` 误写成 `fact_order_line.amount`（选错表，真信号）、
+> C35 生成 `COALESCE(SUM(gmv),0)` 把「查无数据」变 0（老缺陷复现，真信号）、
+> C39 是 `recall_metric` 连接失败导致召回 0 指标 → REFUSE（环境噪声，非缺陷）。
+> C26（坪效）本轮已 3/3 通过，原「flaky 4/5」记录不再适用。

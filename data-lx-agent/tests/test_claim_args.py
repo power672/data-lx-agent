@@ -17,6 +17,7 @@ argparse 与 main 分支，测不到真正的失败路径。
 两者语义不同，这些用例里不写成同一个值——否则"审计主体是第三方"这个点被绕过。
 """
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -25,13 +26,33 @@ SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 
 
 def _run(*args: str) -> subprocess.CompletedProcess:
-    """以子进程方式跑 claim_conversations.py，取真实退出码与输出。"""
+    """以子进程方式跑 claim_conversations.py，取真实退出码与输出。
+
+    ⚠️ 编码必须**两端都设**，只设一边仍然乱码（2026-12-17 实测）：
+
+    - 子进程 `env` 里 `PYTHONIOENCODING=utf-8`：stdout 是管道时 Python 默认
+      按 locale 编码写（Windows 中文环境 = cp936）。不设这个，
+      子进程写出去的就是 GBK 字节。
+    - 父进程 `encoding="utf-8"`：拿到 GBK 字节却按 utf-8 解 → 满屏 `\\ufffd`。
+      设成 cp936 也不可靠：这台机器上若 `PYTHONUTF8=1` 或别的 locale，
+      子进程写的又是 utf-8 了。
+
+    两端都钉成 utf-8 后，结果与父进程的环境变量、系统 locale 都无关。
+    复现方式：`$env:PYTHONUTF8=$null; $env:PYTHONIOENCODING=$null` 后跑，
+    旧代码 2 failed（断言里是 `\\ufffd\\ufffd...` 而不是「不一致」），
+    加 env 后 3 passed。
+
+    `errors="replace"` 是兜底：真解不出来也留个能看的串，不要把测试变成
+    UnicodeDecodeError——那样连"原始字节是什么"都看不到。
+    """
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     return subprocess.run(
         [sys.executable, str(SCRIPTS_DIR / "claim_conversations.py"), *args],
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
+        env=env,
         timeout=120,
     )
 

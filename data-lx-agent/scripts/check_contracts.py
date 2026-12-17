@@ -13,6 +13,7 @@
 
 import argparse
 import asyncio
+import os
 import re
 import subprocess
 import sys
@@ -200,6 +201,11 @@ def probe_evidence(root: Path | None = None) -> tuple[bool, int, list[str]]:
         return False, 0, [f"找不到 {script.relative_to(root.parent).as_posix()}"]
 
     def _run(args: list[str]) -> tuple[bool, str]:
+        # 判据 15 两端都要设：encoding= 管父进程解码，env 里的
+        # PYTHONIOENCODING 管子进程编码。被调方 check_evidence.py 的输出
+        # 含中文（「PASS（无 BROKEN；UNMAPPED 68 条待补齐）」），
+        # 只设 encoding 等于赌它不写中文。
+        env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
         proc = subprocess.run(
             [sys.executable, str(script), *args],
             cwd=str(root),
@@ -207,6 +213,7 @@ def probe_evidence(root: Path | None = None) -> tuple[bool, int, list[str]]:
             text=True,
             encoding="utf-8",
             errors="replace",
+            env=env,
             timeout=180,
         )
         out = (proc.stdout or "") + (proc.stderr or "")
@@ -306,6 +313,12 @@ def _count_tests(root: Path) -> int:
     ≠ -1」判成 FAIL，而不是静默通过——宁可报错也不假装一致。
     """
     try:
+        # 判据 15 两端都要设。这里解码失败的代价比别处更大：下面只捕
+        # OSError / SubprocessError，而 UnicodeDecodeError 是 ValueError 的
+        # 子类，**接不住**——一旦乱码，探针⑥ 不是返回 -1，而是直接把整个
+        # check_contracts 打崩，六条探针一起失声。errors="replace" + env
+        # 两层保险：前者保证不抛，后者保证不乱码。
+        env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
         proc = subprocess.run(
             [sys.executable, "-m", "pytest", "--collect-only", "-q", "tests/"],
             cwd=root,
@@ -313,6 +326,7 @@ def _count_tests(root: Path) -> int:
             text=True,
             encoding="utf-8",
             errors="replace",
+            env=env,
             timeout=180,
         )
     except (OSError, subprocess.SubprocessError):

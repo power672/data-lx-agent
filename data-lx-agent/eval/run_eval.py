@@ -20,6 +20,7 @@ import asyncio
 import json
 import math
 import time
+from collections import Counter
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -206,6 +207,87 @@ def _has_data(actual) -> bool:
     return False
 
 
+def _judge_result_set(expected, actual):
+    """执行结果集比对（Spider / BIRD 的「执行准确率」做法）。
+
+    为什么需要它：`rows` 判据把「维度列的值」当字典 key（见 run_eval.py:253），
+    隐含假设「有一个唯一的非数值列能标识每一行」。明细类查询（一行 = 一个
+    订单/一条流水）没有这种列——唯一的标识是 order_id，而纯数字 id 会被
+    `_is_number` 判成 metric。于是 `store_name` 当维度会因单店恒同值而塌成
+    1 个 key，`order_id` 当维度又会被收进 metric 使维度列变 0 个，两条路
+    都必然 FAIL（C31 三轮 0/3 即此，其中 r2 结果集与 gold 逐行完全相同）。
+
+    本判据不看单列 key，直接比整个结果集，规则：
+
+    ① 列数必须一致 —— 多一列少一列都算错
+    ② 忽略列名（gold 的中文别名与模型的英文列名不比较）
+    ③ 按位置对齐
+    ④ 行序无关 —— 多重集比较
+    ⑤ 数值容差 0.01；字符串 strip 后精确相等。**数值列由 gold 决定**——
+       gold 某列是数值，该列的字符串值（'147.44'）会被转成 float 再比；
+       非数值列一律按字符串比，避免 18 位单号被 float 吃掉精度。
+
+    expected: list[tuple]，来自 gold_sql 的原始行（保留 Decimal / str 原类型）
+    actual:   list[dict]，模型结果（dict 插入顺序即 SQL 投影顺序）
+    返回 (passed: bool, detail: str)
+    """
+    # actual 可能是单行 dict（_judge 里的 rows 归一化逻辑），这里同样兜住
+    if isinstance(actual, dict):
+        actual = [actual]
+    if not actual:
+        return False, '实际结果为空'
+
+    exp_ncol = len(expected[0]) if expected else 0
+    act_ncol = len(actual[0]) if actual else 0
+    if exp_ncol != act_ncol:
+        return False, f'列数不同: 期望 {exp_ncol} 实际 {act_ncol}'
+
+    # 用 gold 推断每列是否为数值列（任一非 None 值是数值即算数值列）。
+    # 为什么不「按值长相」判：order_id 是 18 位纯数字串，float() 之后精度
+    # 只剩 15~16 位有效数字，202611280006500020 会变成 202611280006500000.0，
+    # 两个不同单号撞成同一个值 → C31 立刻回归 FAIL。
+    # 所以**只有 gold 认定该列是数值时，才把 actual 的值转 float**。
+    ncol = exp_ncol
+    is_num_col = [
+        any(isinstance(r[i], (int, float, Decimal))
+            for r in expected if r[i] is not None)
+        for i in range(ncol)
+    ]
+
+    def canon_row(vals):
+        out = []
+        for i, v in enumerate(vals):
+            if v is None:
+                out.append(None)
+            elif i < ncol and is_num_col[i]:
+                try:
+                    out.append(round(float(v), 2))
+                except (TypeError, ValueError):
+                    # 「该是数值却给了文字」→ 变成一条可读的 FAIL，不是崩溃
+                    out.append(('__non_numeric__', str(v)))
+            else:
+                out.append(str(v).strip())
+        return tuple(out)
+
+    exp_rows = Counter(canon_row(r) for r in expected)
+    # actual 是 dict，按插入顺序（即 SQL 投影顺序）取值
+    act_rows = Counter(canon_row(tuple(r.values())) for r in actual)
+
+    if exp_rows == act_rows:
+        return True, f'{len(expected)} 行完全匹配（多重集）'
+
+    missing = exp_rows - act_rows
+    extra = act_rows - exp_rows
+    parts = []
+    if missing:
+        parts.append(f'缺少 {sum(missing.values())} 行')
+    if extra:
+        parts.append(f'多出 {sum(extra.values())} 行')
+    return False, '; '.join(parts) + (
+        f'（期望 {sum(exp_rows.values())} 行，实际 {sum(act_rows.values())} 行）'
+    )
+
+
 def _judge(judge, expected, actual):
     """返回 (passed: bool, detail: str)。"""
     if actual is None:
@@ -325,6 +407,13 @@ def _judge(judge, expected, actual):
                     f'实际 {[rows[i][m] for m in mks]}（容差 0.01）'
                 )
         return True, f'前 {len(expected)} 名名称与数值均一致（顺序一致）'
+
+    if judge == 'result_set':
+        # 放在 _canon 之后（本函数开头第 217-218 行已归一化）：
+        # result_set 也要享受「门店编号 → 名称」的归一化。
+        # _canon 对 dict 是逐值递归、**保留 dict 结构**（_canon 第 85-86 行），
+        # 所以 tuple(r.values()) 仍按 SQL 投影顺序取值，位置对齐不会被打乱。
+        return _judge_result_set(expected, actual)
 
     return False, f'未知 judge: {judge}'
 
@@ -461,6 +550,11 @@ async def _run_case(session, context, case, principals, round_idx=0):
         expected = gold_rows[0][0] if gold_rows and gold_rows[0] else None
     elif judge in ('rows', 'ranking'):
         expected = [(str(r[0]), r[1]) for r in gold_rows]
+    elif judge == 'result_set':
+        # 保留原始值类型（Decimal / str 原样），不做 round 也不做 str：
+        # 归一化只在 _judge_result_set 内部做一处，否则 gold 侧与模型侧
+        # 会各用一套归一规则，容差与 strip 的语义就对不上了。
+        expected = [tuple(r) for r in gold_rows]
     elif judge == 'one_of':
         expected = [r[0] for r in gold_rows if r and r[0] is not None]
     else:  # empty

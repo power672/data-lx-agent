@@ -40,13 +40,13 @@ propose（写变更）→ 人工 review → apply（逐任务实现 + 验收）�
 ## 验证命令
 ```powershell
 cd data-lx-agent
-uv run python -m pytest tests/ -q                                       # 守卫单测（150 条）
+uv run python -m pytest tests/ -q                                       # 守卫单测（164 条）
 uv run python scripts/check_contracts.py                                # 契约探针（7 条）
 uv run python scripts/check_contracts.py --self-test                   # 探针自检（6 条 + 覆盖率）
 uv run python scripts/mint_token.py --persona region_east             # 签发开发 token
 uv run python app/scripts/check_graph_manifest.py                       # 节点契约一致
 uv run --env-file .env python scripts/llm_doctor.py                     # 确认当前模型端点
-# 评测（当前基线：29 条）
+# 评测（当前基线：37 条）
 uv run --env-file .env python eval/run_eval.py --file eval/cases_chain.yaml
 # 冒烟（需 token + 两个位置参数）
 uv run python scripts/mint_token.py --persona hq_admin     # 取输出的 TOKEN
@@ -86,13 +86,13 @@ data-lx-agent/frontend/  React + Echarts
 - **业务设定**：零食连锁（5 大区 / 15 省区 / 25 城市 / 100 门店 / 9 品类 / 24 指标，17 启用）
 - **数据**：14 张链式表；L0 数据 118 万单 / 543 万行
 - **应用层**：17 个节点（含 resolve_scope / resolve_org / resolve_time），以 add_node 与 graph-manifest.yaml 为准
-- **评测**：29 条护栏，通过率 28/28（C13 为 known_fail 单独记录，不计入分母；C26 为 flaky 4/5，按 3 轮多数判 PASS 计入分子，但 tasks 2.6 未勾；含 5 条越权用例）；门禁退出码 0=通过 1=质量回退 2=安全红线
+- **评测**：37 条护栏，通过率 36/36（C13 为 known_fail 单独记录，不计入分母；含 5 条越权用例）；门禁退出码 0=通过 1=质量回退 2=安全红线。flaky 3 条（C31/C35/C39 均 2/3，按 3 轮多数判 PASS）：C31 选错表、C35 兜零回归属真信号，C39 为 LLM 连接抖动
 - **模型端点**：默认走 token plan（OpenAI 兼容，P50 ≈ 15s）；
   直连官方 DeepSeek（P50 ≈ 3.4s）可用 `--env-file .env.deepseek` 切换。
   单测不调模型，仅评测与冒烟受影响。
 - **规范**：9 份基线（Requirement/Scenario 结构），openspec validate --specs 9 passed
 - **探针**：scripts/check_contracts.py 七条
-- **已归档**：41 个变更，最近为 `absolute-time-parse`（日期写法模板）、`non-additive-guard`（不可加度量检测）、`eval-coverage`（评测集扩容：18→29 条）
+- **已归档**：42 个变更，最近为 `eval-coverage-2`（评测集 29→37 条、result_set 判据）、`absolute-time-parse`（日期写法模板）、`non-additive-guard`（不可加度量检测）
 - **进行中**：无
 - **下一步**：三步曲 ③ AccessPlan 单点判决；之后进 ⑥ 提能力
   （② 性质测试已由 `scope-property-tests` 落地：注入恒等 / 辖域封闭 / 敏感列）
