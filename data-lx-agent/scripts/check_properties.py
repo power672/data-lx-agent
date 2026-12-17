@@ -40,6 +40,23 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+# 控制台可能是 GBK（Windows 默认）；输出含 ⊆ 等非 GBK 字符时
+# print 会抛 UnicodeEncodeError 并终止整个脚本，导致后面的断言根本不跑。
+# 显式重配为 utf-8，与 subprocess 的 encoding="utf-8" 是同一类修法（判据 15）。
+#
+# 为什么必须 reconfigure 而不是换掉字符：换字符只是躲开这一个，
+# 下一个非 GBK 字符还会崩；而且 ⊆（U+2286）本身是有意义的数学符号，
+# 换成 "in" / "属于" 会把「自带选择器是辖域子集」这件事说糊。
+#
+# 这是 2026-12-17 实测到的真 bug，不是显示问题：
+# 清空 PYTHONIOENCODING / PYTHONUTF8 后跑，脚本在性质二收尾时
+# （第 584 行拼 SKIP 原因，含 ⊆）抛 UnicodeEncodeError，
+# **性质三一次都没执行**，退出码 1。性质一/二全 PASS 也没用——
+# 崩在打印上，等于三条断言里有一条静默没跑。
+# 设了 PYTHONIOENCODING=utf-8 才完整跑完，证明是编码而非逻辑问题。
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 from app.agent.nodes.execute_sql import execute_sql  # noqa: E402
 from app.agent.nodes.inject_scope import inject_scope  # noqa: E402
 from app.clients import dw_mysql_client_manager  # noqa: E402
