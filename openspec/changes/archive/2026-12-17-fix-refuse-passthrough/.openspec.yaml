@@ -1,0 +1,5 @@
+schema: spec-driven
+# 本变更是节点内的一处哨兵短路 + 3 条单测，不改变任何基线的 requirement。
+# generate_sql 的 REFUSE 语义与 validate_sql 的兜底文案都是既有契约（未改），
+# 这里只是把「REFUSE 在到达 validate_sql 之前被误当成 SQL」这个实现缺陷修掉。
+skip_specs: true

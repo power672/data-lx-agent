@@ -84,6 +84,19 @@ async def inject_scope(state: DataAgentState, runtime: Runtime[DataAgentContext]
     writer = runtime.stream_writer
 
     sql = state.get("sql") or ""
+
+    # REFUSE 哨兵：generate_sql 按 prompt 规则主动拒绝时输出这个字符串，
+    # 它不是 SQL。必须原样放行，交给 validate_sql 的兜底转成 REFUSE_MESSAGE。
+    # 不拦的话会被当成 SQL 解析 → 找不到事实表 → 报「无法定位需注入的门店
+    # 维度表」，把「只能查询不能修改」的正确文案盖成技术错误。
+    # 2026-12-17 实测：area_cs 问「长沙各门店的销售额是多少」触发。
+    #
+    # 位置必须在 store_ids 检查之前：即使 store_ids 为空，「模型主动拒绝」
+    # 也是更准确的原因，不该报「未解析辖域」（由测试③ 锁住）。
+    if sql.strip().upper() == "REFUSE":
+        logger.info("inject_scope：上游为 REFUSE 哨兵，跳过注入")
+        return {"sql": sql}
+
     store_ids = state.get("store_ids")
 
     if not store_ids:
