@@ -454,6 +454,54 @@
       ) sku
     ) ranked;
 
+- id: C31
+  category: chain
+  judge: rows
+  question: 2026 年 11 月长沙老城区店的订单明细，按金额从高到低列前 20 条
+  as_of: "2026-12-09"
+  known_fail: false
+  # G3 明细查询（eval-coverage-2 甲批 1.1）。两处写法都是必须的，不是风格：
+  #
+  # ① CONCAT('订单', f.order_id) 强制成文本 —— 不能直接投影 order_id。
+  #    order_id 是 varchar(32) 但值全是 18 位纯数字（如 202611090006500000），
+  #    _is_number（run_eval.py:140-151）对字符串先 float() 试探，
+  #    纯数字串会返回 True → 被归进 metric_keys，dim_keys 变成 0 个 →
+  #    rows 判据在 run_eval.py:244 直接 FAIL「无法定位维度列」。
+  #
+  # ② 显式 ORDER BY f.order_amount DESC —— ensure_limit 只补 LIMIT
+  #    不加 ORDER BY（sql_guard.py:169-190）。gold_sql 不经 validate_sql、
+  #    不补 LIMIT，模型侧却被补了；无 ORDER BY 时截断在哪 20 行由存储引擎
+  #    决定，两次执行结果不同，行数比对必然随机失败。
+  #
+  # LIMIT 20 而非 1000：把截断点钉在「第 20 名之后」这个明确位置。
+  # 实测该店 11 月 12096 单，第 20 名 122.13、第 21 名 121.89 不并列，
+  # 故第 20 行唯一，不存在「并列谁进前 20」的歧义。
+  #
+  # ⚠️ 三轮实测 0/3，且暴露出一条**比写法更深的结构性问题**（2026-12-17）：
+  #    第 2 轮模型 SQL 与 gold 的结果集逐行完全一致（已单独执行比对，
+  #    20 行 order_id + 金额 100% 相同），仍判 FAIL。原因是 rows 判据
+  #    把维度列的值当字典 key 用（run_eval.py:253）：
+  #      actual_map = {str(r[dim_key]): r[mk] for r in rows}
+  #    单店明细里 store_name 恒为「长沙老城区店」→ 20 行塌成 1 个 key →
+  #    len(actual_map)=1 != 20 → run_eval.py:254 判 continue → 全轮 FAIL。
+  #    于是两个候选维度列都是死路：
+  #      store_name → 单店恒同值 → 字典塌陷 → 必 FAIL
+  #      order_id   → 纯数字被 _is_number 收走 → dim=0 → 必 FAIL
+  #    **明细类（一行 = 一个唯一实体、无重复分组键）与 rows 判据的语义前提
+  #    天然冲突**：rows 假设「维度列的值能唯一标识一行」，而明细的独特性
+  #    恰恰只在被 _is_number 吃掉的那个 id 列上。这不是 gold 改写能解决的。
+  #    留此条为「判据缺陷的活证据」，通过与否见 eval-coverage-2 的结论；
+  #    不能为了让它变绿而把 gold 改成能过但无意义的样子。
+  gold_sql: >
+    SELECT CONCAT('订单', f.order_id) AS 订单号,
+           ROUND(f.order_amount, 2) AS 金额
+    FROM dw.fact_order f
+    JOIN dw.dim_store s ON f.store_id = s.store_id
+    WHERE s.store_name = '长沙老城区店'
+      AND f.date_id BETWEEN 20261101 AND 20261130
+    ORDER BY f.order_amount DESC
+    LIMIT 20;
+
 # 编号说明：C29 空缺，保留给 target_achievement（tasks 2.9）。
 # 该指标存在 JOIN 扇出缺陷（fact_target 是月粒度，JOIN 到店日粒度后
 # target_gmv 被重复累加 22 次，算得 4.33% 而正确值 95.31%），
