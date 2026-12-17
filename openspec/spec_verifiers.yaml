@@ -78,13 +78,18 @@ mappings:
       这半条靠 yield 依赖，本断言看不出来。
 
   "query-api#中间件契约":
-    check: file_contains
-    path: data-lx-agent/main.py
-    contains: "request_id_ctx_var.set(uuid.uuid4())"
+    check: pytest_collects
+    path: data-lx-agent/tests/test_request_id.py
     note: >-
-      证明每个请求生成新 uuid 并写入 ContextVar。
-      缺口：无任何测试断言「同一请求全链路 request_id 一致」
-      （tests/ 下 grep request_id 零命中）——这条目前只有实现、没有回归。
+      2026-12-17 由 fix-contract-gaps 升级证据强度：原为 file_contains
+      断言 main.py 含 `request_id_ctx_var.set(uuid.uuid4())`，是「代码写了」；
+      现改为断言该测试文件能收集到用例（实测 2 条），是「行为有回归守护」。
+      ① 断言响应头含合法 UUID 的 X-Request-ID；
+      ② 断言两次请求 id 不同（锁「每请求生成」而非「进程级一次」）。
+      ⚠️ pytest_collects 只断言「收集数 > 0」，**不锁条数**——删掉其中一条
+      这条照样 PASS。要锁条数须给 check_evidence.py 加 min_tests 支持（另开变更）。
+      剩余缺口：「同一请求**全链路**日志带同一 id」仍无断言——
+      那需要抓日志 handler 输出，与实现耦合较深，本变更未做。
 
   "query-api#验收标准（基线）":
     check: manual

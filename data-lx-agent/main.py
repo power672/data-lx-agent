@@ -1,5 +1,6 @@
 # 数仓灵犀 - FastAPI 服务入口
 
+import os
 import uuid
 
 from fastapi import FastAPI, Request
@@ -17,10 +18,25 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# 跨域配置：允许所有来源访问，供本地浏览器直接打开 test_client.html 联调
+# 跨域：默认只放行本地前端（5173）；生产用 APP_CORS_ORIGINS 显式追加。
+# 原写法 allow_origins=["*"] 是"任何环境都通配"——上线后等于任何站点
+# 都能带着用户身份调用本 API。通配必须显式声明（APP_CORS_ORIGINS=*），
+# 不能是默认值。
+#
+# 开发时前端走 Vite 代理（同源），CORS 根本不参与，收紧不影响现有调试；
+# 只有直接用 file:// 打开 test_client.html 才需要 APP_CORS_ORIGINS=*。
+_cors_env = os.environ.get("APP_CORS_ORIGINS", "").strip()
+if _cors_env == "*":
+    _allow_origins = ["*"]
+else:
+    _allow_origins = [o.strip() for o in _cors_env.split(",") if o.strip()] or [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_allow_origins,
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -33,8 +49,12 @@ async def add_request_id(request: Request, call_next):
 
     复用 T4 实现的 inject_request_id 日志注入，实现并发请求的日志追踪。
     """
-    request_id_ctx_var.set(uuid.uuid4())
+    request_id = str(uuid.uuid4())
+    request_id_ctx_var.set(request_id)
     response = await call_next(request)
+    # 回写响应头：客户端报障时能给出 request_id，
+    # 否则这个 id 只存在于服务端日志里，用户侧无从引用。
+    response.headers["X-Request-ID"] = request_id
     return response
 
 
