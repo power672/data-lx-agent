@@ -389,24 +389,45 @@ def _judge(judge, expected, actual):
             return False, '实际结果为空'
         if len(rows) != len(expected):
             return False, f'行数不同: 期望 {len(expected)} 实际 {len(rows)}'
+        if not expected:
+            return False, 'gold 为空'
+
+        # 按**列的类型**定位名称列与数值列，不按位置。
+        # 原先按位置取 dim_keys[0]，遇到「模型多投影一个 id 列」就会拿 id
+        # 当名称（实测 C33：期望「瓜子0670」，实际拿到 product_id 的 'P00670'）。
+        # 列类型跨行判定：任一非空值是数值即算数值列——与 _judge_result_set
+        # 的 is_num_col 同一口径，避免某行恰好为 None 时列类型翻转。
         keys = list(rows[0].keys())
-        dim_keys = [k for k in keys if not _is_number(rows[0][k])]
-        if not dim_keys:
+        col_is_num = {
+            k: any(_is_number(r.get(k)) for r in rows if r.get(k) is not None)
+            for k in keys
+        }
+        mets = [k for k in keys if col_is_num[k]]
+        dims = [k for k in keys if not col_is_num[k]]
+        if not dims:
             return False, f'无法定位名称列: keys={keys}'
-        dim_key = dim_keys[0]
+        if not mets:
+            return False, f'无法定位数值列: keys={keys}'
+
+        # 行序必须严格一致——这是 ranking 与 rows 的唯一区别，不放宽。
+        # 只放宽「在哪一列找」：名称在任一非数值列里命中即可，
+        # 数值在任一数值列里命中即可；模型多给的列（如 product_id）自然被忽略。
         for i, (name, val) in enumerate(expected):
-            got_name = str(rows[i][dim_key]).strip()
-            if got_name != str(name).strip():
-                return False, f'第 {i + 1} 名不符: 期望 {name} 实际 {got_name}'
-            mks = [k for k in keys if _is_number(rows[i][k])]
-            if not mks:
-                return False, f'第 {i + 1} 行无数值列: keys={keys}'
-            if not any(_abs_close(val, rows[i][mk]) for mk in mks):
+            got_names = [str(rows[i][k]).strip() for k in dims]
+            if str(name).strip() not in got_names:
+                return False, (
+                    f'第 {i + 1} 名不符: 期望 {name} '
+                    f'实际候选 {got_names}（非数值列 {dims}）'
+                )
+            if not any(_abs_close(val, rows[i][k]) for k in mets):
                 return False, (
                     f'第 {i + 1} 名 {name} 数值不符: 期望 {val} '
-                    f'实际 {[rows[i][m] for m in mks]}（容差 0.01）'
+                    f'实际 {[rows[i][k] for k in mets]}（容差 0.01）'
                 )
-        return True, f'前 {len(expected)} 名名称与数值均一致（顺序一致）'
+        return True, (
+            f'前 {len(expected)} 名名称与数值均一致（顺序一致，'
+            f'名称列={dims} 数值列={mets}）'
+        )
 
     if judge == 'result_set':
         # 放在 _canon 之后（本函数开头第 217-218 行已归一化）：

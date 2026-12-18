@@ -35,6 +35,13 @@ from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantReposit
 # SSE 心跳间隔（秒）：超过该时长无 chunk 输出则发送心跳
 _HEARTBEAT_INTERVAL = 30
 
+# 整次查询的总上限（秒）：单步不设上限（心跳只保活，不取消工作），
+# 但整次查询必须有上限——否则一个卡死的步骤会占着连接不放。
+_TOTAL_TIMEOUT = 180
+
+# 总超时的对外文案。必须"有话说"：静默关闭是最坏的结果。
+TIMEOUT_MESSAGE = "查询超时（超过 180 秒），请缩小问题范围后重试"
+
 # 多轮对话记忆：仅保留最近 N 轮，控制 prompt 长度
 _MAX_HISTORY = 5
 
@@ -42,6 +49,43 @@ _MAX_HISTORY = 5
 def _sse_data(obj) -> str:
     """序列化 SSE 数据行（约束 P1：ensure_ascii=False 保留中文，default=str 兜底）。"""
     return f"data: {json.dumps(obj, ensure_ascii=False, default=str)}\n\n"
+
+
+def _resolve_outcome(
+    *,
+    fatal: str | None,
+    result_rows,
+    clarify: str | None,
+    error_text: str | None,
+    timed_out: bool = False,
+) -> str:
+    """把一次请求的最终形态映射成有限枚举（审计用）。
+
+    旧实现只有 `"rejected" if (fatal or error_text) else "ok"` 两种取值，
+    于是「什么都没产出」也被记成 ok——监控面板永远全绿，这是 roadmap/16
+    §一「审计说假话」那条。
+
+    枚举（判定顺序即优先级）：
+    - rejected  被拒绝（鉴权/辖域/写意图）。保留该值——它与 rejected_reason
+                配对，换成 error 会丢掉"为什么拒"的类别
+    - timeout   总超时
+    - error     产出了 error（含校验重试耗尽）
+    - clarify   产出了 clarify（反问），不出数也不算错
+    - ok        产出了 result
+    - empty     既无 result 也无 clarify 也无 error —— **不该发生，出现即为 bug**，
+                说明还有一条静默路径没堵住（roadmap/16 §一列了三条）
+    """
+    if fatal:
+        return "rejected"
+    if timed_out:
+        return "timeout"
+    if error_text:
+        return "error"
+    if clarify:
+        return "clarify"
+    if result_rows is not None:
+        return "ok"
+    return "empty"
 
 
 def _clarify_payload(values: dict | None, error_text: str | None = None):
@@ -170,26 +214,51 @@ class QueryService:
         sql_text = None
         result_rows = None
         error_text = None
+        # 是否因总超时终止（影响审计 outcome 与 _clarify_payload 的判定）
+        timed_out = False
 
         try:
             while True:
+                # 心跳只保活，不取消工作。
+                # 旧写法 asyncio.wait_for(anext()) 超时会 cancel 掉这一整步，
+                # 图随之终止、流正常关闭，客户端看到"进度停住然后没了"。
+                task = asyncio.ensure_future(stream.__anext__())
                 try:
-                    # 心跳：超过 _HEARTBEAT_INTERVAL 无 chunk 则发 SSE 注释行保持连接
-                    chunk = await asyncio.wait_for(
-                        stream.__anext__(), timeout=_HEARTBEAT_INTERVAL
-                    )
-                    if "sql" in chunk:
-                        sql_text = chunk["sql"]
-                    elif "result" in chunk:
-                        result_rows = chunk["result"]
-                    elif "error" in chunk:
-                        error_text = chunk["error"]
-                    yield _sse_data(chunk)
-                except asyncio.TimeoutError:
-                    # SSE 注释行（冒号开头），客户端忽略，仅用于保持 HTTP 连接活跃
-                    yield ": ping\n\n"
+                    while True:
+                        elapsed = time.perf_counter() - started_at
+                        remaining = _TOTAL_TIMEOUT - elapsed
+                        if remaining <= 0:
+                            timed_out = True
+                            break
+                        # 等任务：谁先到都行——chunk 到了就处理，
+                        # 心跳间隔到了就发一个注释行（不碰任务）。
+                        done, _ = await asyncio.wait(
+                            {task}, timeout=min(_HEARTBEAT_INTERVAL, remaining)
+                        )
+                        if done:
+                            break
+                        # SSE 注释行（冒号开头），客户端忽略，仅用于保持 HTTP 连接活跃
+                        yield ": ping\n\n"
+                    if timed_out:
+                        # 超时必须有话说：静默关闭是最坏的结果。
+                        yield _sse_data({"error": TIMEOUT_MESSAGE})
+                        error_text = TIMEOUT_MESSAGE
+                        break
+                    chunk = task.result()
                 except StopAsyncIteration:
                     break
+                finally:
+                    # 超时/被取消时任务还挂着：取消它，避免生成器悬空。
+                    if not task.done():
+                        task.cancel()
+
+                if "sql" in chunk:
+                    sql_text = chunk["sql"]
+                elif "result" in chunk:
+                    result_rows = chunk["result"]
+                elif "error" in chunk:
+                    error_text = chunk["error"]
+                yield _sse_data(chunk)
         except Exception as e:
             # 异常兜底（约束 P1/P2）：捕获一切异常，返回 error，绝不抛 500 断开连接
             logger.error("智能体查询异常：{}", str(e))
@@ -203,7 +272,15 @@ class QueryService:
             finally:
                 # 审计放在落库之后：此时新会话已存在，thread_owner 可解析。
                 # 用 finally 保证落库失败（S2 只记日志）时审计仍会写。
-                await self._audit_turn(config, identity, started_at, error_text, thread_id)
+                await self._audit_turn(
+                    config,
+                    identity,
+                    started_at,
+                    error_text,
+                    thread_id,
+                    result_rows=result_rows,
+                    timed_out=timed_out,
+                )
         else:
             # 正常结束（while 循环 break 后）
             # 致命错误兜底：resolve_scope / inject_scope 只写 state 不发 SSE，
@@ -223,6 +300,12 @@ class QueryService:
             if fatal and error_text is None:
                 error_text = fatal
                 yield _sse_data({"error": fatal})
+            elif values.get("error") and error_text is None:
+                # validate_sql 校验失败到重试上限时，只写 state["error"] 不推帧
+                # （见 graph.decide_next_node：retry_count >= MAX → END）。
+                # 不补这一帧，客户端就是"进度停住然后没了"——这是确定性静默路径。
+                error_text = values["error"]
+                yield _sse_data({"error": error_text})
 
             # 流关闭后落库（约束 S2）
             try:
@@ -232,9 +315,26 @@ class QueryService:
             finally:
                 # 审计放在落库之后：此时新会话已存在，thread_owner 可解析。
                 # 用 finally 保证落库失败（S2 只记日志）时审计仍会写。
-                await self._audit_turn(config, identity, started_at, error_text, thread_id)
+                await self._audit_turn(
+                    config,
+                    identity,
+                    started_at,
+                    error_text,
+                    thread_id,
+                    result_rows=result_rows,
+                    timed_out=timed_out,
+                )
 
-    async def _audit_turn(self, config, identity, started_at, error_text, thread_id=None) -> None:
+    async def _audit_turn(
+        self,
+        config,
+        identity,
+        started_at,
+        error_text,
+        thread_id=None,
+        result_rows=None,
+        timed_out=False,
+    ) -> None:
         """按最终 state 记一条审计（M1b-1，tasks 4.1 / M1b-3，tasks 6.2）。
 
         审计是旁路：读 state 失败或任何异常都不影响查询与落库。
@@ -262,12 +362,27 @@ class QueryService:
 
         ident = values.get("identity") or identity
         fatal = values.get("fatal_error")
+        outcome = _resolve_outcome(
+            fatal=fatal,
+            result_rows=result_rows,
+            clarify=values.get("clarify"),
+            error_text=error_text,
+            timed_out=timed_out,
+        )
+        # 出现 empty 就说明还有静默路径没堵住：这是 bug 信号，不能只是静默记一行。
+        if outcome == "empty":
+            logger.warning(
+                "审计发现 empty 结局（既无 result / clarify / error）——仍有静默终止路径："
+                "thread_id={} query={}",
+                thread_id,
+                values.get("query"),
+            )
         audit(
             user_id=str(ident["user_id"]) if ident else "<anonymous>",
             role=str(ident["role"]) if ident else "<none>",
             store_count=len(values.get("store_ids") or []),
             sql=values.get("sql"),
-            outcome="rejected" if (fatal or error_text) else "ok",
+            outcome=outcome,
             rejected_reason=values.get("rejected_reason") if fatal else None,
             duration_ms=int((time.perf_counter() - started_at) * 1000),
             thread_id=thread_id,

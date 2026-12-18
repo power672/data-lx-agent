@@ -79,6 +79,12 @@ async def filter_metric(state: DataAgentState, runtime: Runtime[DataAgentContext
 
     # 3. 角色可见性过滤（M1b-2 指标级）
     identity = state.get("identity")
+
+    # 明细类问句（「订单明细」「前 20 条」）本来就不需要任何指标，
+    # LLM 把指标全剔是正常结果，不是"找不到相关内容"。
+    # 若在此处反问，会把正常的明细查询拦下——2026-12-18 实测 C31 因此失败
+    # （filter_metric 返回 [] → clarify → 不生成 SQL → "实际结果缺失"）。
+    # 真正需要反问的是下面「角色可见性把指标全剔」那条分支，不受影响。
     if not metric_infos or identity is None:
         # 无身份即无权限语义可算，不剔也不报（鉴权失败早已在 resolve_scope 拦下）
         return {"metric_infos": metric_infos, "dropped_metrics": []}
