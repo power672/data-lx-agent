@@ -46,8 +46,9 @@ L0_MAP = {
     "retrieval-contract#三路缺一不可": "eval C04 + 停 ES 人工验证（L2）",
     "metric-governance#唯一来源": "check_meta_yaml（停用指标不入向量库）",
     "metric-governance#口径变更流程": "版本递增 + 变更评审（L2）",
-    "metric-governance#口径正确性的证明": "eval 13 条复算 + 三轮对照",
+    "metric-governance#口径正确性的证明": "eval 口径类用例复算 + 三轮对照",
     "retrieval-contract#变更规则": "变更提案 + 评审（L2）",
+    "sse-protocol#终止帧不变式": "单测 test_silent_termination(3) + eval 全量",
 }
 
 

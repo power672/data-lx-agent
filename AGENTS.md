@@ -92,9 +92,9 @@ data-lx-agent/frontend/  React + Echarts
   单测不调模型，仅评测与冒烟受影响。
 - **规范**：9 份基线（Requirement/Scenario 结构），openspec validate --specs 9 passed
 - **探针**：scripts/check_contracts.py 七条
-- **已归档**：48 个变更，最近为 `fix-ranking-judge`（ranking 判据按类型定位列）、`fix-silent-termination`（心跳不杀任务 + 总超时 + 收尾补 error 帧）、`fix-contract-gaps`（CORS 环境分支 / request_id 响应头 / 越权用例改口径）
+- **已归档**：49 个变更，最近为 `termination-frame-invariant`（sse-protocol 补终止帧不变式）、`fix-ranking-judge`（ranking 判据按类型定位列）、`fix-silent-termination`（心跳不杀任务 + 总超时 + 收尾补 error 帧）
 - **进行中**：无
 - **下一步**：见 `openspec/roadmap/11-进度总览.md` 的「剩余工作总览」（唯一排期源）。
-  当前下一项是二期（`sse-protocol` 补「终止帧不变式」），之后是 ⑥ 提能力·M4 分析。
+  当前下一项是 ⑥ 提能力·M4 分析，之后是三期边界测试（不阻塞 M4）。
 - **历史评测集**（已作废，勿作基线）：cases.yaml 26 条 100%、cases-hard.yaml 20 条 80.0%
 —— 均为超市模型时期，当前基线只用 cases_chain.yaml

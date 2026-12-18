@@ -63,7 +63,7 @@
 
 ---
 
-## 二、迭代时间线（48 个归档变更）
+## 二、迭代时间线（49 个归档变更）
 
 ### 阶段一：2026-12-05 · 初建期（16 个）
 
@@ -95,7 +95,7 @@
 `baseline-consistency`（eval 退出码、recall 异常隔离、5 条探针）、
 `openspec-compliance`（9 份基线改写为 Requirement/Scenario，`archive` 可用）
 
-### 阶段四：2026-12-11 ~ 12-18 · 工具治理与权限加固（24 个）
+### 阶段四：2026-12-11 ~ 12-18 · 工具治理与权限加固（25 个）
 
 把"靠人"的地方变成"靠机器"：
 
@@ -122,7 +122,8 @@
 `fix-refuse-passthrough`（inject_scope 放行 REFUSE 哨兵）、
 `fix-contract-gaps`（CORS 环境分支、request_id 回写响应头、越权用例契约改口径）、
 `fix-silent-termination`（心跳不杀任务 / 总超时 / 收尾补 error 帧）、
-`fix-ranking-judge`（ranking 判据按类型定位列）
+`fix-ranking-judge`（ranking 判据按类型定位列）、
+`termination-frame-invariant`（sse-protocol 补终止帧不变式，L0）
 
 ---
 
