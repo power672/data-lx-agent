@@ -94,7 +94,7 @@ data-lx-agent/frontend/  React + Echarts
 - **探针**：scripts/check_contracts.py 七条
 - **已归档**：48 个变更，最近为 `fix-ranking-judge`（ranking 判据按类型定位列）、`fix-silent-termination`（心跳不杀任务 + 总超时 + 收尾补 error 帧）、`fix-contract-gaps`（CORS 环境分支 / request_id 响应头 / 越权用例改口径）
 - **进行中**：无
-- **下一步**：三步曲 ③ AccessPlan 单点判决；之后进 ⑥ 提能力
-  （② 性质测试已由 `scope-property-tests` 落地：注入恒等 / 辖域封闭 / 敏感列）
+- **下一步**：见 `openspec/roadmap/11-进度总览.md` 的「剩余工作总览」（唯一排期源）。
+  当前下一项是二期（`sse-protocol` 补「终止帧不变式」），之后是 ⑥ 提能力·M4 分析。
 - **历史评测集**（已作废，勿作基线）：cases.yaml 26 条 100%、cases-hard.yaml 20 条 80.0%
 —— 均为超市模型时期，当前基线只用 cases_chain.yaml
