@@ -63,7 +63,7 @@
 
 ---
 
-## 二、迭代时间线（50 个归档变更）
+## 二、迭代时间线（51 个归档变更）
 
 ### 阶段一：2026-12-05 · 初建期（16 个）
 
@@ -95,7 +95,7 @@
 `baseline-consistency`（eval 退出码、recall 异常隔离、5 条探针）、
 `openspec-compliance`（9 份基线改写为 Requirement/Scenario，`archive` 可用）
 
-### 阶段四：2026-12-11 ~ 12-19 · 工具治理与权限加固（26 个）
+### 阶段四：2026-12-11 ~ 12-19 · 工具治理与权限加固（27 个）
 
 把"靠人"的地方变成"靠机器"：
 
@@ -124,7 +124,8 @@
 `fix-silent-termination`（心跳不杀任务 / 总超时 / 收尾补 error 帧）、
 `fix-ranking-judge`（ranking 判据按类型定位列）、
 `termination-frame-invariant`（sse-protocol 补终止帧不变式，L0）、
-`analytics-period-compare`（周期对比：可比较性判定 + 对比窗口注入）
+`analytics-period-compare`（周期对比：可比较性判定 + 对比窗口注入）、
+`dimension-declaration`（维度声明：`conf/dimension.yaml` + 构建期校验）
 
 ---
 
