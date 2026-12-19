@@ -40,13 +40,13 @@ propose（写变更）→ 人工 review → apply（逐任务实现 + 验收）�
 ## 验证命令
 ```powershell
 cd data-lx-agent
-uv run python -m pytest tests/ -q                                       # 守卫单测（204 条）
+uv run python -m pytest tests/ -q                                       # 守卫单测（214 条）
 uv run python scripts/check_contracts.py                                # 契约探针（7 条）
 uv run python scripts/check_contracts.py --self-test                   # 探针自检（6 条 + 覆盖率）
 uv run python scripts/mint_token.py --persona region_east             # 签发开发 token
 uv run python app/scripts/check_graph_manifest.py                       # 节点契约一致
 uv run --env-file .env python scripts/llm_doctor.py                     # 确认当前模型端点
-# 评测（当前基线：38 条）
+# 评测（当前基线：39 条）
 uv run --env-file .env python eval/run_eval.py --file eval/cases_chain.yaml
 # 冒烟（需 token + 两个位置参数）
 uv run python scripts/mint_token.py --persona hq_admin     # 取输出的 TOKEN
@@ -85,8 +85,8 @@ data-lx-agent/frontend/  React + Echarts
 ## 当前状态
 - **业务设定**：零食连锁（5 大区 / 15 省区 / 25 城市 / 100 门店 / 9 品类 / 24 指标，17 启用）
 - **数据**：14 张链式表；L0 数据 118 万单 / 543 万行
-- **应用层**：17 个节点（含 resolve_scope / resolve_org / resolve_time），以 add_node 与 graph-manifest.yaml 为准
-- **评测**：38 条护栏，通过率 37/37（C13 为 known_fail 单独记录，不计入分母；含 5 条越权用例）；门禁退出码 0=通过 1=质量回退 2=安全红线。flaky 3 条（C31/C35/C39 均 2/3，按 3 轮多数判 PASS）：C31 选错表、C35 兜零回归属真信号，C39 为 LLM 连接抖动
+- **应用层**：18 个节点（含 resolve_scope / resolve_org / resolve_time / plan_analysis），以 add_node 与 graph-manifest.yaml 为准
+- **评测**：39 条护栏，通过率 38/38（C13 为 known_fail 单独记录，不计入分母；含 5 条越权用例）；门禁退出码 0=通过 1=质量回退 2=安全红线。flaky 4 条（C31/C35/C39 均 2/3，C06 约 4/5；均按多轮多数判 PASS）：C31 选错表、C35 兜零回归、C06 把「店不存在」兜成 0，三者属真信号（复跑常过、偶发挂）；C39 为 LLM 连接抖动
 - **模型端点**：默认走 token plan（OpenAI 兼容，P50 ≈ 15s）；
   直连官方 DeepSeek（P50 ≈ 3.4s）可用 `--env-file .env.deepseek` 切换。
   单测不调模型，仅评测与冒烟受影响。

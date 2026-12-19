@@ -91,6 +91,14 @@ dimensions:
       fact_column: store_id
       dim_column: org_id
     note: |
+      ⚠️ 未实现：dim_store.org_id 全部指向 level=4（城市）节点，
+         本条的 dim_filter（level = 2 / 3）在现有数据上恒为假，会返回 0 行。
+         实际的大区/省区聚合需要「从城市节点按 dim_org.path 前缀上卷」，
+         是另一种维度形态，不是 filter 能表达的。
+         代码侧暂由 plan_analysis._dim_params() 内部绕过（两跳 + path 前缀），
+         声明保持原样是为了不删除已登记条目——**不要直接使用本条的 dim_filter**。
+         真修需要「层级维度」概念，见 roadmap/11 待升级项。
+
       两跳：fact.store_id = dim_store.store_id
             dim_store.org_id = dim_org.org_id
       再 WHERE dim_org.level = 2 取到 5 个节点（华东/华南/华中/西南/华北）。
@@ -116,6 +124,14 @@ dimensions:
       fact_column: store_id
       dim_column: org_id
     note: |
+      ⚠️ 未实现：dim_store.org_id 全部指向 level=4（城市）节点，
+         本条的 dim_filter（level = 2 / 3）在现有数据上恒为假，会返回 0 行。
+         实际的大区/省区聚合需要「从城市节点按 dim_org.path 前缀上卷」，
+         是另一种维度形态，不是 filter 能表达的。
+         代码侧暂由 plan_analysis._dim_params() 内部绕过（两跳 + path 前缀），
+         声明保持原样是为了不删除已登记条目——**不要直接使用本条的 dim_filter**。
+         真修需要「层级维度」概念，见 roadmap/11 待升级项。
+
       与大区同表同列，只差 level（3 = 省区，15 个节点）。
       level 是 tinyint，过滤时写 dim_org.level = 3，不要写成字符串。
 

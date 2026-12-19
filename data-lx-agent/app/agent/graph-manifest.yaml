@@ -34,6 +34,15 @@ nodes:
       - 单次耗时 < 50ms
       - 未命中不写 state
 
+  - name: plan_analysis
+    reads: [query, time_range, time_range.compare_with]
+    writes: [analysis_intent, sql]
+    invariants:
+      - 不调用 LLM（SQL 由固定模板生成，见 2026-12-19 的 M4 第 3 步）
+      - 未命中不写 state（三条条件缺一即 return {}）
+      - 命中时写完 sql 直接去 inject_scope，不跳过辖域注入（P1）
+      - 只处理月粒度与已声明维度，其余退回 generate_sql
+
   - name: extract_keywords
     reads: [query]
     writes: [keywords]

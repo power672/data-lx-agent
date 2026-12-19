@@ -1,6 +1,6 @@
 """灵犀智能体图组装（graph.py）
 
-组装 17 节点 + 条件分支，编译为全局 graph 对象。
+组装 18 节点 + 条件分支，编译为全局 graph 对象。
 
 图结构：
     START → guard_intent
@@ -9,7 +9,9 @@
           → [fatal_error 非空] → END（未鉴权 / 辖域解析失败，P1 拒绝）
           → [未拦截] → resolve_org
           → [fatal_error 非空] → END（问询范围与辖域完全不相交，P1 拒绝）
-          → [未拦截] → resolve_time → extract_keywords
+          → [未拦截] → resolve_time → plan_analysis
+          → [analysis_intent 命中] → inject_scope → validate_sql → execute_sql
+          → [未命中] → extract_keywords
           → {recall_column, recall_metric, recall_value}   # 三路并行召回
           → merge_retrieved_info
           → {filter_table, filter_metric}                  # 并行过滤
@@ -39,6 +41,7 @@ from app.agent.nodes.generate_sql import generate_sql
 from app.agent.nodes.guard_intent import guard_intent
 from app.agent.nodes.inject_scope import inject_scope
 from app.agent.nodes.merge_retrieved_info import merge_retrieved_info
+from app.agent.nodes.plan_analysis import plan_analysis
 from app.agent.nodes.recall_column import recall_column
 from app.agent.nodes.recall_metric import recall_metric
 from app.agent.nodes.recall_value import recall_value
@@ -71,6 +74,16 @@ def route_after_extra_context(state: DataAgentState) -> str:
     return END if state.get("clarify") else "generate_sql"
 
 
+def route_after_plan_analysis(state: DataAgentState) -> str:
+    """分析意图规划后路由：命中固定模板则直奔注入，否则走常规召回链路。
+
+    命中时去 `inject_scope` 而**不是** `validate_sql`：模板 SQL 尚未注入辖域，
+    跳过 inject_scope 就等于让一个越权 SQL 直达执行层（违反铁律 P1）。
+    走 inject_scope 后仍会经过 validate_sql，静态守卫与 EXPLAIN 一道不少。
+    """
+    return "inject_scope" if state.get("sql") else "extract_keywords"
+
+
 def decide_next_node(state: DataAgentState) -> str:
     """条件路由：根据 error 与 retry_count 决定 validate_sql 后的去向。"""
     if state.get("blocked_reason"):
@@ -93,6 +106,7 @@ def build_graph():
     graph_builder.add_node("resolve_scope", resolve_scope)
     graph_builder.add_node("resolve_org", resolve_org)
     graph_builder.add_node("resolve_time", resolve_time)
+    graph_builder.add_node("plan_analysis", plan_analysis)
     graph_builder.add_node("extract_keywords", extract_keywords)
     graph_builder.add_node("recall_column", recall_column)
     graph_builder.add_node("recall_metric", recall_metric)
@@ -124,7 +138,12 @@ def build_graph():
         route_on_fatal,
         {"end": END, "next": "resolve_time"},
     )
-    graph_builder.add_edge("resolve_time", "extract_keywords")
+    graph_builder.add_edge("resolve_time", "plan_analysis")
+    graph_builder.add_conditional_edges(
+        "plan_analysis",
+        route_after_plan_analysis,
+        {"inject_scope": "inject_scope", "extract_keywords": "extract_keywords"},
+    )
     graph_builder.add_edge("extract_keywords", "recall_column")
     graph_builder.add_edge("extract_keywords", "recall_metric")
     graph_builder.add_edge("extract_keywords", "recall_value")

@@ -777,6 +777,71 @@
     FROM ads_store_month
     WHERE month_key IN ('2026-11', '2026-12')
 
+- id: C41
+  category: chain
+  judge: result_set
+  as_of: "20261208"
+  question: 2026 年 12 月销售额比 11 月降了多少，是哪些门店拉下来的
+  known_fail: false
+  # M4 第 3 步（`analysis-contribution`）的**唯一证据**。
+  #
+  # 本条考的不是「模型能不能写对这条 SQL」，而是「**不写 SQL 也能出对表**」：
+  # 命中 `plan_analysis` 后，SQL 由固定模板生成，`generate_sql` 根本不进图。
+  # 所以本条的通过与否，检验的是模板 + 辖域注入 + 执行三段，不含 NL2SQL 能力。
+  #
+  # ── 为什么 judge 只能是 result_set ────────────────────────────────
+  # 输出是 1 维 + 4 度量的表（维度/对比期/当期/差值/占总差比例）：
+  #   exact      → 只认单值，多行必 FAIL
+  #   rows       → 取第一列当维度键、第一列数值当度量；本表里「对比期」会被
+  #                当度量、占比列被丢掉，等于只验了一半
+  #   contains   → 同上，丢列
+  #   ranking    → 只验一列顺序，验不了差值自洽
+  # 9 类判据里只有 `result_set` 能同时验「5 列都在 + Top10 是那 10 家 +
+  # 每行 4 个数对得上」。判据本身不改（run_eval.py:210-298）：
+  # ① 列数一致 ② 忽略列名 ③ 按位置对齐 ④ 行序无关（多重集）⑤ 容差 0.01。
+  #
+  # ⚠️ **gold 与模板必须取同样的 Top 10**：两者都 `ORDER BY 差值 ASC LIMIT 10`。
+  #    若一方不 LIMIT，多重集比对就会因集合大小不同而失败（38 个门店全在分母里，
+  #    不截断就是 100 行）。这不是"抄模板"，是「答案本身只有一个」——
+  #    问句问的是"哪几家拉下来的"，Top10 是这个问法的定义，不是实现细节。
+  #
+  # ── 实测（2026-12-19，gold 与模板结果集逐行一致）────────────────
+  #   10 行；占比合计 = 19.61%（< 100% 是**正确**的：Top10 只占全部下降的一部分）
+  #   前 3 行：
+  #     ('成都万达广场店', 794042.94, 265003.64, -529039.30, 2.46)
+  #     ('武汉解放路店',   742359.54, 240366.37, -501993.17, 2.34)
+  #     ('温州步行街店',   690737.45, 227588.20, -463149.25, 2.16)
+  #   分母（总差）= -21,471,242.14
+  #
+  # ── 为什么分子分母都从 `ads_store_month` 出 ──────────────────────
+  # 分母用**同一张表的标量子查询**，不是 `SUM(...) OVER ()`：
+  # 窗函数不能与同层 GROUP BY 共存，且分母必须与分子同源同口径，
+  # 否则「每行都对、占比加起来荒谬」。这条是模板的硬约束，gold 照写。
+  #
+  # ⚠️ 两个 IFNULL 不能省：某店某月零行时 SUM(CASE WHEN ...) 返回 NULL，
+  #    前端 analyzeResult()（chartMapping.ts:55-56）用**第一行**的值判列类型，
+  #    isNumeric(null) 为假 → 该列被当维度列 → 落成 chart 而不是 table。
+  gold_sql: |
+    SELECT
+      s.store_name AS 维度,
+      IFNULL(SUM(CASE WHEN a.month_key = '2026-11' THEN a.gmv END), 0) AS 对比期,
+      IFNULL(SUM(CASE WHEN a.month_key = '2026-12' THEN a.gmv END), 0) AS 当期,
+      ((IFNULL(SUM(CASE WHEN a.month_key = '2026-12' THEN a.gmv END), 0))
+       - (IFNULL(SUM(CASE WHEN a.month_key = '2026-11' THEN a.gmv END), 0))) AS 差值,
+      ROUND(
+        ((IFNULL(SUM(CASE WHEN a.month_key = '2026-12' THEN a.gmv END), 0))
+         - (IFNULL(SUM(CASE WHEN a.month_key = '2026-11' THEN a.gmv END), 0)))
+        / NULLIF(
+            (SELECT SUM(x.gmv) FROM ads_store_month x WHERE x.month_key = '2026-12')
+            - (SELECT SUM(x.gmv) FROM ads_store_month x WHERE x.month_key = '2026-11'),
+            0) * 100, 2) AS 占总差比例
+    FROM ads_store_month a
+    JOIN dim_store s ON a.store_id = s.store_id
+    WHERE a.month_key IN ('2026-11', '2026-12')
+    GROUP BY s.store_id, s.store_name
+    ORDER BY 差值 ASC
+    LIMIT 10
+
 # 编号说明：C29 空缺（早期计划留给 target_achievement），实际落在 C39。
 # **不重排编号**——编号是标识不是序号，重排会让历史日志与 JSON 结果里的
 # id 对不上。
