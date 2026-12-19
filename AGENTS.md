@@ -92,7 +92,7 @@ data-lx-agent/frontend/  React + Echarts
   单测不调模型，仅评测与冒烟受影响。
 - **规范**：9 份基线（Requirement/Scenario 结构），openspec validate --specs 9 passed
 - **探针**：scripts/check_contracts.py 七条
-- **已归档**：49 个变更，最近为 `termination-frame-invariant`（sse-protocol 补终止帧不变式）、`fix-ranking-judge`（ranking 判据按类型定位列）、`fix-silent-termination`（心跳不杀任务 + 总超时 + 收尾补 error 帧）
+- **已归档**：50 个变更，最近为 `analytics-period-compare`（周期对比：可比较性判定 + 对比窗口注入）、`termination-frame-invariant`（sse-protocol 补终止帧不变式）、`fix-ranking-judge`（ranking 判据按类型定位列）
 - **进行中**：无
 - **下一步**：见 `openspec/roadmap/11-进度总览.md` 的「剩余工作总览」（唯一排期源）。
   当前下一项是 ⑥ 提能力·M4 分析，之后是三期边界测试（不阻塞 M4）。
