@@ -739,6 +739,44 @@
       / (SELECT SUM(target_gmv) FROM dw.fact_target WHERE month_key = '2026-11')
       * 100, 2);
 
+- id: C40
+  category: chain
+  judge: exact
+  as_of: "20261208"
+  question: 2026 年 12 月的销售额比 11 月涨了多少百分比
+  known_fail: false
+  # M4 第 1 步（`analytics-period-compare`）的**正面路径唯一证据**。
+  #
+  # 该变更做了两件事：① `resolve_time` 认出「A 月比 B 月」并把 B 写进
+  # 既有的死字段 `compare_with`；② `add_extra_context` 在生成 SQL **之前**
+  # 判「能不能比」，不能比就 clarify。
+  # 反面路径由「11 月比 10 月」（10 月零行 → clarify）覆盖，本条覆盖
+  # **能比时必须正常出数、不得误拦**——否则等于把闸门焊死。
+  #
+  # ⚠️ 为什么用月键而不是日期区间：
+  # 解析层只认「A 月比 B 月」，不认「12 月 1 日到 8 日比 11 月 9 日到 16 日」。
+  # 写成日期区间会退回「模型自己写两个区间相减」，测不到 `compare_with` 这条路径。
+  #
+  # ⚠️ 两个窗口都有数据（11 月 22 天 / 12 月 8 天），所以**应当放行**。
+  # 注意本变更只拦「整段零数据」，不拦「部分覆盖」：11 月只有 11-09 起有数据，
+  # 但它本身可比；这正是本条要证明的边界。
+  #
+  # 实测（2026-12-19）：
+  #   SUM(gmv) 2026-11 = 32022622.69（100 店 × 22 天）
+  #   SUM(gmv) 2026-12 = 10551380.55（100 店 × 8 天）
+  #   涨跌幅 = (10551380.55 / 32022622.69 - 1) × 100 = -67.05
+  # 负值是**正确**的：12 月只有 8 天数据，比 11 月的 22 天少。
+  # 「涨了多少百分比」问的是变化率，答案是跌 67.05%，不是涨。
+  #
+  # gold 用 CASE WHEN 双条件聚合而不是两个子查询：`ads_store_month` 是
+  # 月粒度汇总表（每店每月 1 行），单表单次扫描即可，无扇出风险。
+  gold_sql: |
+    SELECT ROUND(
+      (SUM(CASE WHEN month_key = '2026-12' THEN gmv ELSE 0 END)
+       / SUM(CASE WHEN month_key = '2026-11' THEN gmv ELSE 0 END) - 1) * 100, 2)
+    FROM ads_store_month
+    WHERE month_key IN ('2026-11', '2026-12')
+
 # 编号说明：C29 空缺（早期计划留给 target_achievement），实际落在 C39。
 # **不重排编号**——编号是标识不是序号，重排会让历史日志与 JSON 结果里的
 # id 对不上。

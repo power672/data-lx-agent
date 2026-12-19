@@ -126,3 +126,83 @@ class DWMysqlRepository:
         params = {f"p{i}": f"{p}%" for i, p in enumerate(org_paths)}
         result = await self.session.execute(text(sql), params)
         return sorted({str(row[0]) for row in result.fetchall()})
+
+    async def fetch_data_bounds(self) -> dict[str, str | None]:
+        """查询 dw 全库的数据边界（最早/最晚有数据的日期），用于判断"能不能比"。
+
+        背景（2026-12-18）：`dim_date` 里的日期范围 ≠ 事实表里有数据。
+        实测 `dim_date` 覆盖到 20261208，但 `ads_store_month` 查 `'2026-10'`
+        返回 `None` 而非 0 —— 链路里没有任何东西能区分
+        "这个窗口是 0" 与 "这个窗口不存在"，模型会把不存在当 0 做减法。
+
+        取三个来源的最小/最大值：
+        - `dws_store_day.date_id`：明细日汇总，覆盖最广
+        - `fact_order.date_id`：订单事实
+        - `dim_date.date_id`：日历维度（兜底，日历本身可能超前于事实）
+
+        ⚠️ 三表的日期列**都叫 `date_id`**（INT yyyyMMdd），不是 `stat_date` /
+        `order_date`——2026-12-19 实测确认，写错列名会静默退化成只剩 dim_date 一个来源。
+
+        返回 {'min': 'yyyyMMdd', 'max': 'yyyyMMdd'}（字符串，便于直接比大小，
+        与 `TimeRangeState.start/end` 的整数口径用 `int()` 对齐），
+        三者皆空时返回 {'min': None, 'max': None}。
+
+        缓存：边界是**缓慢变化的**（每天最多推进一天），而本方法每个请求
+        都可能被调到。首次调用查询后缓存整个进程生命周期，不做过期
+        —— 见 `_bounds_cache`。
+        """
+        if _bounds_cache["value"] is not None:
+            return _bounds_cache["value"]
+
+        await self._ensure_statement_timeout()
+        mins: list[str] = []
+        maxs: list[str] = []
+        for table in ("dw.dws_store_day", "dw.fact_order", "dw.dim_date"):
+            col = "date_id"
+            try:
+                row = (
+                    await self.session.execute(
+                        text(f"SELECT MIN({col}), MAX({col}) FROM {table}")
+                    )
+                ).fetchone()
+            except Exception as exc:  # 表缺失/无权限不应让整个节点失败
+                logger.warning("读取数据边界失败：{}.{} -> {}", table, col, exc)
+                continue
+            if not row or row[0] is None or row[1] is None:
+                continue
+            lo, hi = row[0], row[1]
+            # date_id 是 INT(yyyyMMdd)，个别表若是 DATE 则格式化——统一成 yyyyMMdd 字符串
+            mins.append(str(lo) if not hasattr(lo, "strftime") else lo.strftime("%Y%m%d"))
+            maxs.append(str(hi) if not hasattr(hi, "strftime") else hi.strftime("%Y%m%d"))
+
+        bounds = {
+            "min": min(mins) if mins else None,
+            "max": max(maxs) if maxs else None,
+        }
+        _bounds_cache["value"] = bounds
+        logger.info("数据边界：{} ~ {}", bounds["min"], bounds["max"])
+        return bounds
+
+    async def fetch_month_rows(self, month_key: str) -> int | None:
+        """返回某个 `'YYYY-MM'` 在月度汇总额里的行数；表不可用时返回 None。
+
+        用于精确判"这个月有没有数据"——`MIN/MAX` 只能给出整体边界，
+        落在边界内但中间缺月的窗口（实测 `2026-10` 就是这种）必须按月探。
+        """
+        await self._ensure_statement_timeout()
+        try:
+            row = (
+                await self.session.execute(
+                    text("SELECT COUNT(*) FROM dw.ads_store_month WHERE month_key = :mk"),
+                    {"mk": month_key},
+                )
+            ).fetchone()
+        except Exception as exc:
+            logger.warning("读取月度行数失败：{} -> {}", month_key, exc)
+            return None
+        return int(row[0]) if row else None
+
+
+# 数据边界进程级缓存（见 `fetch_data_bounds` 的 docstring：边界每天最多推进一天，
+# 无需过期；进程重启即失效）。放模块级而非实例级，因为 repository 每请求新建。
+_bounds_cache: dict[str, dict | None] = {"value": None}

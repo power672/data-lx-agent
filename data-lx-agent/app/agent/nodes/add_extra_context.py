@@ -8,13 +8,21 @@
 也给出 `date_id` / `month_key` / `week_key` 的类型与示例。
 原因见 `_time_template` 的 docstring——缺正向模板，
 模型会把 `date_id` 写成 `'2026-11-01'` 这种恒假的比较。
+
+**对比窗口可测性闸门**（2026-12-18 起，`analytics-period-compare`）：
+当 `time_range.compare_with` 存在时，先查数据边界确认对比窗口里**有数据**，
+没有就写 `clarify` 反问，不让模型凭空对 0 做减法。
+闸门放在本节点而非新节点：`route_after_extra_context` 已经是
+`if clarify → END`（`graph.py:64-71`），写入即生效，无需改图。
 """
 
+import re
 from datetime import datetime
 
 from langgraph.runtime import Runtime
 
 from app.agent.context import DataAgentContext
+from app.agent.nodes.resolve_time import expand_key
 from app.agent.state import DataAgentState, DateInfoState
 from app.core.log import logger
 
@@ -55,11 +63,44 @@ def _time_template() -> str:
     )
 
 
-def _time_section(time_range: dict | None) -> str:
-    """日期写法模板（始终）+ 命中时的具体范围（条件）。
+def _fmt_key(key: str) -> str:
+    """把时间键写成人话（'2026-10' → '2026 年 10 月'），用于反问文案。"""
+    m = re.fullmatch(r"(\d{4})-(\d{2})", key)
+    if m:
+        return f"{m.group(1)} 年 {int(m.group(2))} 月"
+    m = re.fullmatch(r"(\d{4})-W(\d{2})", key)
+    if m:
+        return f"{m.group(1)} 年第 {int(m.group(2))} 周"
+    m = re.fullmatch(r"(\d{4})", key)
+    if m:
+        return f"{m.group(1)} 年"
+    return key
+
+
+def _bounds_section(bounds: dict | None) -> str:
+    """数据边界段：告诉模型哪些日期**确实有数据**，避免把窗口外当 0。"""
+    if not bounds or not bounds.get("min") or not bounds.get("max"):
+        return ""
+    lo, hi = str(bounds["min"]), str(bounds["max"])
+    return (
+        "【数据边界】\n"
+        f"库内有数据的日期范围：{lo} ~ {hi}（含首尾）。\n"
+        "该范围之外的任何时间窗口都没有数据。若问句涉及范围外的时间，"
+        "不要用 0 参与计算或做差，应明确说明该区间无数据；"
+        "也不要为范围外的时间自行补日期行。"
+    )
+
+
+def _time_section(time_range: dict | None, bounds: dict | None = None) -> str:
+    """日期写法模板（始终）+ 命中时的具体范围（条件）+ 对比窗口与数据边界（条件）。
 
     改前：只在 `time_range` 存在时输出，且只给范围不给写法。
     改后：模板恒定输出，范围追加在后——顺序是先「怎么写」再「写什么」。
+
+    2026-12-18：`time_range.compare_with` 存在时补一段「对比窗口」指令，
+    并要求对比也走同一套键（不要用两个 date_id 区间各减一遍）。
+    数据边界只在有对比意图时注入（见 `add_extra_context` 第 4 步），
+    保证既有 36 条无对比意图的用例 prompt 完全不发生变化。
     """
     parts = [_time_template()]
 
@@ -79,20 +120,114 @@ def _time_section(time_range: dict | None) -> str:
             hint = f"统计请用 date_id BETWEEN {time_range['start']} AND {time_range['end']}（闭区间）。"
         parts.append(f"{head}\n{hint}")
 
+        cmp_key = time_range.get("compare_with")
+        if cmp_key:
+            # 按键的形态给**唯一**正确的写法。此前把两种都列出来，
+            # 周窗口时会出现「月用 month_key='2026-W49'」这种自相矛盾的指令，
+            # 模型可能照抄成 month_key 过滤，条件恒假。
+            if re.fullmatch(r"\d{4}-W\d{2}", cmp_key):
+                how = f"week_key='{cmp_key}'"
+            elif re.fullmatch(r"\d{4}-\d{2}", cmp_key):
+                how = f"month_key='{cmp_key}'"
+            else:
+                how = f"year_key={cmp_key}"
+            cmp_hint = (
+                f"对比窗口：{cmp_key}（{_fmt_key(cmp_key)}）\n"
+                f"本次问句是**同比/环比对比**：请分别按主窗口与对比窗口各聚合一次，"
+                "再在结果里给出两者的差或增长率。"
+                f"对比窗口用 {how} 过滤，不要只算主窗口。"
+            )
+            parts.append(cmp_hint)
+
+    bounds_text = _bounds_section(bounds)
+    if bounds_text:
+        parts.append(bounds_text)
+
     return "\n\n".join(parts)
 
 
-def build_scope_hint(org_scope, time_range) -> str:
+def build_scope_hint(org_scope, time_range, bounds: dict | None = None) -> str:
     """组织段可选，日期写法模板恒在——返回空串的情况已不存在。
 
     改前「两段都未识别时返回空串」；改后日期模板恒定输出，
     故本函数**永不返回空串**。`add_extra_context` 里的
     「scope_hint 是否为空」日志仍保留，用于观察组织段是否命中。
+
+    `bounds` 为数据边界（见 `DWMysqlRepository.fetch_data_bounds`），
+    缺省 None 时不注入——既有调用方（含 36 条基线）行为不变。
     """
-    sections = [_time_section(time_range)]
+    sections = [_time_section(time_range, bounds)]
     if org_scope:
         sections.insert(0, _org_section(org_scope))
     return "\n\n".join(sections)
+
+
+def _unmeasurable_clarify(cmp_key: str, bounds: dict | None) -> str:
+    """对比窗口无数据时的反问文案。
+
+    文案约定（单测 5 断言）：必须含「没有数据」，并给出**实际可用的范围**，
+    让用户能据此改问法——只说「不能比」等于把问题退回去。
+    """
+    lo, hi = (bounds or {}).get("min"), (bounds or {}).get("max")
+    window = _fmt_key(cmp_key)
+    if lo and hi:
+        return (
+            f"数据库里 {window} 没有数据，当前有数据的时间范围是 {lo} ~ {hi}，"
+            "无法计算与它的对比。请换一个范围内的对比时间，或改为只查询有数据的那个时段。"
+        )
+    return f"数据库里 {window} 没有数据，无法计算与它的对比。请换一个对比时间。"
+
+
+async def _check_compare_window(
+    time_range: dict | None, repository
+) -> dict:
+    """判定对比窗口是否可测；不可测时返回待写入 state 的片段（含 clarify）。
+
+    返回 `{}` 表示放行（无对比意图，或对比窗口有数据）。
+    任何一侧查询失败都不拦——宁可让模型答，也不要因基础设施问题阻断本来能答的问题。
+
+    只拦「整段零数据」，不拦「部分覆盖」（如 `2026-11` 只有 11-09 起有数据）：
+    部分覆盖在事实层面仍然可比，拦了会把「11 月 vs 12 月」这种合法问句也挡掉。
+    """
+    if not time_range:
+        return {}
+    cmp_key = time_range.get("compare_with")
+    if not cmp_key:
+        return {}
+
+    span = expand_key(cmp_key)
+    if span is None:
+        logger.warning("对比窗口键无法换算为日期区间，跳过可测性判定：{}", cmp_key)
+        return {}
+    start, end = span
+
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}", cmp_key) and hasattr(repository, "fetch_month_rows"):
+            # 月度窗口：按月探行数，能识别「界内缺月」（MIN/MAX 边界看不出来）
+            rows = await repository.fetch_month_rows(cmp_key)
+            has_data = None if rows is None else rows > 0
+        else:
+            bounds = await repository.fetch_data_bounds()
+            if not bounds or not bounds.get("min") or not bounds.get("max"):
+                return {}
+            has_data = not (str(end) < str(bounds["min"]) or str(start) > str(bounds["max"]))
+    except Exception as exc:  # 边界查询失败不阻断主链路
+        logger.warning("对比窗口可测性判定失败，放行：{} -> {}", cmp_key, exc)
+        return {}
+
+    if has_data is None:
+        logger.info("对比窗口可测性未知（查询失败），放行：{}", cmp_key)
+        return {}
+    if has_data:
+        logger.info("对比窗口可测：{}", cmp_key)
+        return {}
+
+    logger.info("对比窗口无数据，转反问：{}（{} ~ {}）", cmp_key, start, end)
+    try:
+        bounds = await repository.fetch_data_bounds()
+    except Exception:
+        bounds = None
+    return {"clarify": _unmeasurable_clarify(cmp_key, bounds)}
 
 
 async def add_extra_context(state: DataAgentState, runtime: Runtime[DataAgentContext]):
@@ -112,8 +247,25 @@ async def add_extra_context(state: DataAgentState, runtime: Runtime[DataAgentCon
     dw_mysql_repository = runtime.context["dw_mysql_repository"]
     db_info = await dw_mysql_repository.get_db_info()
 
-    # 3. 语义槽注入文本（未识别时段落为空，行为与变更前一致）
-    scope_hint = build_scope_hint(state.get("org_scope"), state.get("time_range"))
+    time_range = state.get("time_range")
+
+    # 3. 对比窗口可测性闸门（无 compare_with 时直接返回 []，不查库）
+    blocked = await _check_compare_window(time_range, dw_mysql_repository)
+    if blocked:
+        writer({"stage": "对比窗口无数据，需反问"})
+        logger.info("附加上下文：对比窗口越界，clarify={}", blocked["clarify"])
+        return {"date_info": date_info, "db_info": db_info, **blocked}
+
+    # 4. 数据边界（有对比意图时才查，避免给 36 条基线凭空加内容）
+    bounds = None
+    if time_range and time_range.get("compare_with"):
+        try:
+            bounds = await dw_mysql_repository.fetch_data_bounds()
+        except Exception as exc:
+            logger.warning("读取数据边界失败，本次不注入：{}", exc)
+
+    # 5. 语义槽注入文本（未识别时段落为空，行为与变更前一致）
+    scope_hint = build_scope_hint(state.get("org_scope"), time_range, bounds)
 
     logger.info(
         "附加上下文：日期信息 {}，数据库信息 {}，scope_hint 是否为空 {}",

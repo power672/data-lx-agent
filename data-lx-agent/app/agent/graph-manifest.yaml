@@ -77,10 +77,12 @@ nodes:
       - 调用 LLM
 
   - name: add_extra_context
-    reads: [org_scope, time_range, query]
-    writes: [date_info, db_info]
+    reads: [org_scope, time_range, time_range.compare_with, query]
+    writes: [date_info, db_info, scope_hint, clarify]
     invariants:
       - 不调用 LLM
+      - 对比窗口越界即反问（clarify 由本节点写入，见 2026-12-18 analytics-period-compare）
+      - 边界查询失败不拦（infra 故障不得阻断本来能答的问题）
 
   - name: generate_sql
     reads: [query, table_infos, metric_infos, date_info, db_info, org_scope, time_range]
