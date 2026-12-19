@@ -472,7 +472,7 @@
 - id: C31
   category: chain
   judge: result_set
-  question: 2026 年 11 月长沙老城区店的订单明细，只要订单号和金额两列，按金额从高到低列前 20 条
+  question: 2026 年 11 月长沙老城区店的订单金额明细，只要订单号和订单金额两列，按订单金额从高到低列前 20 条
   as_of: "2026-12-09"
   known_fail: false
   # G3 明细查询（eval-coverage-2 甲批 1.1）。
@@ -515,6 +515,33 @@
   # 属于"为判据让路"；`result_set` 按位置比、忽略列名，不再需要。
   # **gold 应该写"正确答案"，不是"能让判据通过的答案"。**
   # 问句同步加了「只要订单号和金额两列」，因为列数必须一致。
+  #
+  # ── 2026-12-19 问句改写：「金额」→「订单金额」（C31 专项排查的结论）──
+  # 原问句「只要订单号和金额两列」里的「金额」，在元数据里**只挂在
+  # `fact_order_line.amount`** 上（它的 alias 是 [金额, 行金额, 销售额]），
+  # 而 `fact_order.order_amount` 的 alias 原本是 [销售额, 成交金额, 营业额, GMV]
+  # ——**不含「金额」**。于是模型按 alias 精确匹配，选 `fact_order_line` 是
+  # 「在做正确的事」，但它拿到的是 55249 行 SKU 明细，不是 12096 单的订单明细。
+  #
+  # 两种口径实测差异极大（2026-12-19，长沙老城区店 11 月）：
+  #   fact_order      ：12096 行，Top20 金额 122.13 ~ 147.44
+  #   fact_order_line ：55249 行（4.57×），Top20 金额 57.99 ~ 76.86
+  #   金额区间完全不重叠，Top20 的 order_id 只交 4 个。
+  # 且 `order_amount` 恒等于该单所有 `line.amount` 之和（1180646/1180646 全等），
+  # 一单平均 3.7 行 —— 两表不是「两种写法」，是两个不同的粒度。
+  #
+  # 修法两处（缺一不可）：
+  #   ① `conf/meta_config_chain.yaml` 给 order_amount 补 alias
+  #      「订单金额」「订单总额」，让「订单金额」成为它独占的词；
+  #      **不动** fact_order_line.amount 现有的「金额」——删了会让「金额」
+  #      在元数据里无处可指，更容易猜错。
+  #   ② 本问句把「金额」全部换成「订单金额」，使精确匹配只有一张表命中，
+  #      表选择不再靠召回顺序（那条顺序受 `recall_column.py:57` 的
+  #      `list(set(...))` 支配，跨进程随机，见 roadmap/11 待升级项）。
+  #
+  # ⚠️ **不要把问句改回「金额」**。改回去 C31 会重新变成半随机 flaky
+  #    （实测 5 次里 1 次选错表），且那次错不是模型的问题，是元数据的问题。
+  # gold_sql 不动——它本来就是对的。
   gold_sql: >
     SELECT f.order_id, f.order_amount
     FROM dw.fact_order f
@@ -841,6 +868,100 @@
     GROUP BY s.store_id, s.store_name
     ORDER BY 差值 ASC
     LIMIT 10
+
+- id: C42
+  category: chain
+  judge: result_set
+  # ⚠️ as_of 必须是 20261206（W49 最后一天），不能沿用 C41 的 20261208。
+  #
+  # 20261208 落在 W50 内，而 **W50 只有 2 天数据**（12-07 ~ 12-08，实测
+  # dim_date 周键天数：W46/W47/W48/W49 各 7 天、W50 只有 2 天）。
+  # 拿 2 天比 7 天，环比恒为约 -67%，**100 家门店全部被标记**——
+  # 实测：W50 vs W49 → 100 行，每家都在 -66% ~ -68% 之间。
+  # 那不是「异常」，是「口径失真」：周没走完，任何店都"骤降"。
+  # 而 W49 vs W48 两窗各 7 天全有数据 → 3 行，这才是阈值真正筛出的离群点。
+  #
+  # 这条差异本身暴露了一个**未修的缺陷**：模板拿两个窗口就比，
+  # 不校验两窗天数是否对等。已记入 roadmap/11 待升级项，
+  # 不在本变更里夹带（改判定条件会动到「什么样的问题该被回答」这个边界）。
+  as_of: "20261206"
+  # ⚠️ 问句必须带「比上周」这类比较词，否则 resolve_time 不会产出 compare_with。
+  # 实测 `parse_time`：
+  #   「本周哪些门店销售额骤降了」        → compare_with=None（只有「本周」，没说比什么）
+  #   「本周哪些门店销售额比上周骤降了」  → week_key=W49, compare_with=W48 ✅
+  # `_has_compare_intent()` 要求问句里有「比/对比/相比/vs」，这是 resolve_time 的
+  # 既定设计（「本周销售额」是描述性统计，不该自动被解读成环比）。
+  # 所以不能为了凑模板去放宽解析层——那是另一件事，且会让所有单窗口问句
+  # 凭空多出一个对比期。
+  question: 本周哪些门店销售额比上周骤降了
+  known_fail: false
+  # M4 第 4 步（`anomaly-threshold`）的**唯一证据**。
+  #
+  # 与 C41 同形、不同分支：C41 走 contribution（月粒度、按占总差比例排行），
+  # 本条走 anomaly（周粒度、按变化率过阈值全量列出）。两条分支共用
+  # `_window_values()` 的聚合写法，但判定部分完全不同——这正是本步要证的。
+  #
+  # ── 为什么 judge 仍是 result_set ──────────────────────────────────
+  # 输出 1 维 + 4 度量（维度/上周/本周/变化率/差额）：
+  #   exact / single → 只认单值，3 行必 FAIL
+  #   rows / ranking → 丢列（只留第一列 + 第一列数值）
+  #   contains       → 不再支持，且同样丢列
+  # 只有 `result_set` 能验「5 列都在 + 恰好是那 3 家 + 每行 4 个数对得上」。
+  #
+  # ── ⚠️ 本用例带 anomaly_threshold，这是本变更的机制核心 ────────────
+  # gold_sql 里的 `<= -15` 是**写死的常量**（gold 得是常量 SQL，否则它就不叫
+  # gold 了），而阈值在 conf/anomaly.yaml 里是**可改的配置**。两者一旦漂移，
+  # 用例会**静默地不再验证它自称的口径**：只要漂移量没让结果集变化，
+  # 图和 gold 都返回同样 3 行，照样 PASS。
+  #
+  # 所以本用例自报它期望的阈值，`run_eval._check_anomaly_threshold()` 在
+  # 启动时与配置比对，不一致直接 FAIL 并指名道姓。
+  # ⚠️ **改 conf/anomaly.yaml 的 wow_drop.value 时必须同步改这个字段**
+  #    以及下面的 gold_sql —— 三者是同一件事的三种写法。
+  anomaly_threshold: -15
+  #
+  # ── 实测（2026-12-19，gold 与模板结果集逐行一致，3 行）──────────────
+  #   ('上海新城店',       107691.97,  89488.84, -16.90, -18203.13)
+  #   ('贵阳中山路店',      32244.81,  25138.07, -22.04,  -7106.74)
+  #   ('石家庄万达广场店',  76867.14,  63178.47, -17.81, -13688.67)
+  #
+  # ── 为什么恰好 3 家：阈值不是拍的，是分布的自然断点 ────────────────
+  # W49 vs W48（100 店，两窗各 7 天全有数据）变化率实测分布：
+  #   min -22.04% / p10 -14.10% / p25 -12.59% / p50 -10.21%
+  #   p75 -8.39% / p90 -6.86% / max +2.11%，mean -10.42%，σ 3.221%
+  # 各阈值标记数：≤-50% → 0；≤-30% → 0（**死阈值**，min 只有 -22.04）；
+  #   ≤-20% → 1；≤-15% → 3；≤-12% → 29；≤-10% → 54（过半，无区分度）
+  # -15 落在 min(-22.04) 与 p10(-14.10) 之间，且与 mean − 1.5σ = -15.25%
+  # 互证。详见 conf/anomaly.yaml 的 basis 段。
+  #
+  # ── 为什么没有 ORDER BY / LIMIT ─────────────────────────────────
+  # 异常表没有「前 N」的概念，有几家报几家。gold 与模板**都不写**，
+  # 这一点与 C41（两条都 LIMIT 10）相反，不是笔误：
+  # C41 问的是「哪几家（最严重的）」，Top10 是这个问法的定义；
+  # 本条问的是「哪些骤降了」，阈值已经界定了范围，再截断就等于瞒报。
+  #
+  # ⚠️ 变化率的分母用 IFNULL(上周, 0) 再套 NULLIF：上周零行时变化率为
+  #    NULL，`NULL <= -15` 不为真 → 该店不进结果集。这是**有意**的：
+  #    上周没营业、本周有营业是「新开/复业」，不是「骤降」。
+  #    当前数据里没有这种店（100 家两窗都满 7 天），但口径要写对。
+  gold_sql: |
+    SELECT
+      s.store_name AS 维度,
+      IFNULL(SUM(CASE WHEN d.week_key = '2026-W48' THEN a.gmv END), 0) AS 上周,
+      IFNULL(SUM(CASE WHEN d.week_key = '2026-W49' THEN a.gmv END), 0) AS 本周,
+      ROUND(
+        ((IFNULL(SUM(CASE WHEN d.week_key = '2026-W49' THEN a.gmv END), 0))
+         - (IFNULL(SUM(CASE WHEN d.week_key = '2026-W48' THEN a.gmv END), 0)))
+        / NULLIF(IFNULL(SUM(CASE WHEN d.week_key = '2026-W48' THEN a.gmv END), 0), 0)
+        * 100, 2) AS 变化率,
+      ((IFNULL(SUM(CASE WHEN d.week_key = '2026-W49' THEN a.gmv END), 0))
+       - (IFNULL(SUM(CASE WHEN d.week_key = '2026-W48' THEN a.gmv END), 0))) AS 差额
+    FROM dws_store_day a
+    JOIN dim_date d ON a.date_id = d.date_id
+    JOIN dim_store s ON a.store_id = s.store_id
+    WHERE d.week_key IN ('2026-W48', '2026-W49')
+    GROUP BY s.store_id, s.store_name
+    HAVING 变化率 <= -15
 
 # 编号说明：C29 空缺（早期计划留给 target_achievement），实际落在 C39。
 # **不重排编号**——编号是标识不是序号，重排会让历史日志与 JSON 结果里的

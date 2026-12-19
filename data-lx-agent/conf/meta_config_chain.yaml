@@ -86,7 +86,7 @@ tables:
       - { name: date_id,         role: foreign_key, description: 下单日期，yyyyMMdd 整数（如 20261101），关联 dim_date.date_id。不得写成 '2026-11-01' 这类日期字符串——MySQL 会把它转成整数 2026，条件恒假（详见 dws_store_day.date_id 的说明）。, alias: [日期ID, 下单日期], sync: false }
       - { name: channel_id,      role: foreign_key, description: 下单渠道，关联 dim_channel.channel_id。, alias: [渠道ID], sync: false }
       - { name: member_id,       role: foreign_key, description: 下单会员，关联 dim_member.member_id，散客为空。, alias: [会员ID, 下单会员], sync: false }
-      - { name: order_amount,    role: measure,     description: 订单成交金额，单位元。, alias: [销售额, 成交金额, 营业额, GMV], sync: false }
+      - { name: order_amount,    role: measure,     description: 订单成交金额，单位元。, alias: [销售额, 成交金额, 营业额, GMV, 订单金额, 订单总额], sync: false }
       - { name: order_qty,       role: measure,     description: 订单商品件数。, alias: [件数, 商品件数, 销量], sync: false }
       - { name: discount_amount, role: measure,     description: 订单优惠金额，单位元。, alias: [优惠金额, 折扣金额], sync: false }
 

@@ -137,7 +137,7 @@ uv run python -m pytest tests/ -q                    # 守卫单测
 
 ## 评测
 
-当前基线：**39 条护栏用例，38/38 通过**（C13 为 known_fail 单独记录，不计入分母；flaky 4 条 C31/C35/C39 均 2/3、C06 约 4/5，按多轮多数判 PASS；39 条分 34 条查询链路 + 5 条权限辖域，其中 C13 属 chain 且为 known_fail，故分母是 chain 33 + scope 5 = 38）。
+当前基线：**40 条护栏用例，39/39 通过**（C13 为 known_fail 单独记录，不计入分母；flaky 4 条 C31/C35/C39 均 2/3、C06 约 4/5，按多轮多数判 PASS；40 条分 35 条查询链路 + 5 条权限辖域，其中 C13 属 chain 且为 known_fail，故分母是 chain 34 + scope 5 = 39）。
 
 ```powershell
 cd data-lx-agent

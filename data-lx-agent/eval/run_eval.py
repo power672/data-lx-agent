@@ -28,6 +28,7 @@ import yaml
 from loguru import logger
 from sqlalchemy import text
 
+from app.agent.anomaly_map import threshold_for
 from app.agent.context import DataAgentContext
 from app.agent.graph import graph
 from app.agent.llm import get_llm
@@ -540,6 +541,15 @@ async def _run_case(session, context, case, principals, round_idx=0):
     judge = case['judge']
     gold_sql = (case.get('gold_sql') or '').strip()
 
+    # 阈值同源校验失败 → 直接 FAIL，连图都不跑。
+    # 先于一切：跑一遍图要几十秒且要花 LLM 额度，而结论已经确定为「本用例
+    # 不再验证它自称的口径」，跑出来的 PASS/FAIL 都没有意义。
+    # 放在这里而不是 _load_cases 里 raise，是为了让它以正常的 FAIL 形态
+    # 出现在报告里（含 id / 问题 / 期望 / 实际 四栏），而不是整次评测崩掉。
+    if case.get('_threshold_mismatch'):
+        return dict(passed=False, detail=case['_threshold_mismatch'], sql=None,
+                    expected=None, actual=None, elapsed=0.0)
+
     # refused：不执行 gold_sql，只验证「是否被拦下」且全程无 SQL
     identity, id_err = _resolve_identity(case, principals)
     if id_err:
@@ -595,6 +605,56 @@ async def _run_case(session, context, case, principals, round_idx=0):
                 actual=actual, elapsed=elapsed)
 
 
+def _check_anomaly_threshold(case):
+    """用例声明的阈值 vs conf/anomaly.yaml 实际值。一致返回 None，否则返回差异说明。
+
+    ## 为什么要有这一步（本变更的机制核心）
+
+    gold_sql 里必然写死一个阈值（`HAVING 变化率 <= -15`）——它得是**常量 SQL**，
+    否则评测自己就要动态生成 SQL，gold 也就不叫 gold 了。可阈值又偏偏是
+    配置项（conf/anomaly.yaml，人可改）。
+
+    于是有个静默失效陷阱：配置从 -15 改成 -20、gold 里仍写 -15，
+    **用例照样 PASS** —— 因为图里生成 -20 返回 2 行，gold 返回 3 行……
+    不对，会 FAIL。真正危险的是反方向：把配置改成 -10（更放宽），
+    图和 gold 都返回同一个更大的集合？也不对。
+
+    危险的是这一类：**改了阈值但两边的差异恰好不影响结果**。例如阈值从
+    -15 改成 -16，被标出的仍是那 3 家 —— 图和 gold 都返回 3 行，PASS。
+    此时用例已经不再验证「-15 这条规则」，它验证的是「-16 也命中这 3 家」，
+    而人以为自己还在测 -15。问题不在于这次错了，在于**这种失效没有任何信号**：
+    等哪天真有第 4 家落在 -16~-15 之间，用例才会突然 FAIL，而那时人已经
+    忘了改过阈值这件事。
+
+    更糟的一类：gold 若写成参数化/浮动的形式（比如 `<= -15` 但配置改 -20），
+    两边都返回空集也 PASS——「空集对空集」永远 PASS，这是评测的天然盲区。
+
+    所以把「同一份源」这个约束显式化成一次校验：用例自报它期望的阈值，
+    启动时与配置比对，不一致就**响亮地 FAIL**，而不是靠结果是否碰巧相同来判断。
+    这与探针⑥「文档里的数字必须与代码一致」是同一思路：不一致要在最早的地方炸。
+
+    没有 `anomaly_threshold` 字段的用例直接跳过——只有依赖阈值语义的用例才需要
+    声明，其余用例与阈值无关，不该被它拖下水。
+    """
+    if 'anomaly_threshold' not in case:
+        return None
+    declared = case['anomaly_threshold']
+    try:
+        actual = threshold_for('wow_drop')['value']
+    except Exception as e:  # noqa: BLE001 - 配置读不出来也是不一致
+        return f'阈值不一致: 用例声明 {declared}，但 conf/anomaly.yaml 读取失败（{e}）'
+    # float 直比：两边都来自 YAML 数字，不存在浮点累积误差。
+    # 用 == 而非 abs diff < eps，是为了让「-15.0 vs -15」这种同值不同写法的
+    # 差异在规范化后消失（float(-15) == float(-15.0)），而「-15 vs -16」必炸。
+    if float(declared) != float(actual):
+        return (
+            f'阈值不一致: 用例 {case["id"]} 声明 anomaly_threshold={declared}，'
+            f'conf/anomaly.yaml 的 wow_drop.value={actual:g}。'
+            f'gold_sql 里的阈值是写死的常量，配置已漂移，本用例不再验证它自称的口径'
+        )
+    return None
+
+
 def _load_cases(only=None, limit=None, cases_path=None):
     """读用例并按 --only / --limit 过滤。"""
     path = Path(cases_path) if cases_path else CASES_PATH
@@ -607,6 +667,15 @@ def _load_cases(only=None, limit=None, cases_path=None):
         cases = [c for c in cases if c['id'] in keep]
     if limit:
         cases = cases[:limit]
+    # 阈值同源校验放在过滤**之后**：--only C42 时只校验被选中的用例，
+    # 免得因为一条没被选中的用例配置漂移而卡住整次单跑。
+    for c in cases:
+        err = _check_anomaly_threshold(c)
+        if err:
+            # 不移除用例、也不 raise：让它作为一个**明确的 FAIL** 出现在报告里，
+            # 这样既不会被 --only 之外的因素掩盖，也不会打断其余用例的执行。
+            # 真正的失败原因写在 _threshold_mismatch，由 _run_case 原样抛出。
+            c['_threshold_mismatch'] = err
     return cases
 
 
