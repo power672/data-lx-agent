@@ -1,0 +1,169 @@
+# 可切维度声明（M4 第 2 步，2026-12-19）。
+#
+# 事实来源：
+#   - 列存在性：information_schema.COLUMNS 实查 dw（2026-12-19）
+#   - 取值分布：各维表 SELECT DISTINCT 实采
+#       dim_org        level 1 总部×1 / 2 大区×5 / 3 省区×15 / 4 城市×25
+#       dim_store      status 仅「营业」；store_type = 直营 / 加盟；city 去重 25
+#       dim_channel    channel_type = 线下 / 线上
+#       dim_product    category_l1 = 坚果/果干/烘焙/糖巧/肉脯/膨化/辣条/饮料/饼干（9）
+#
+# 用途：把「某指标能按哪些维度切」从模型的猜测变成一份**可校验的声明**。
+#       构建期逐条核对物理引用，查不到即 raise（见 app/agent/dimension_map.py）。
+#
+# ── 为什么不写进 meta_config_chain.yaml ──
+#   那个文件被 OmegaConf.structured(MetaConfig) 强约束，加字段要动 dataclass；
+#   而它写出来的 meta.column_info 是**缓存**——每次 build() 都 truncate 重建，
+#   人手标注会消失（判据见 conf/grain.yaml 文件头「配置是声明，数据库表是缓存」）。
+#
+# ── 为什么不建第 5 张 meta 表 ──
+#   MetaMysqlRepository.truncate_all 硬编码按外键顺序清 4 张表，
+#   加第 5 张必须同步改清空顺序，否则 K1 幂等性被破坏。
+#   声明放独立文件 + 独立加载器，天然幂等，与 grain.yaml 同模式。
+#
+# ── 字段说明 ──
+#   name         维度名（模型按这个名字分组）
+#   dim_table    该维度的取值来源表，必须是 dw 里真实存在的表
+#   dim_key      dim_table 的关联键列（bridge 指向它）
+#   value_column dim_table 上承载取值的列，GROUP BY 用它
+#   label_column 可选，可读标签列（门店用 store_name 比 store_id 好读）
+#   dim_filter   可选，取该列前先过滤（大区/省区同列，靠 level 区分）
+#   fact_key     事实表 → 该维度入口键，逐表声明；某表不在列表里
+#                = 该表切不了这个维度（如渠道类型切不了 dws_store_day）
+#   redundant    事实表上已有的冗余列：命中则直接用，不必 JOIN（省一跳）
+#   bridge       需要两跳时的中间表（大区/省区要经 dim_store.org_id）
+#                连接路径：fact.<fact_column> = bridge.<fact_column>
+#                          bridge.<dim_column> = dim_table.dim_key
+#
+# 校验范围：dim_table / dim_key / value_column / label_column / dim_filter 键 /
+#          fact_key / redundant / bridge 的全部列，任一不存在即 raise，
+#          并一次列出全部缺失项（不逐个试错）。
+
+dimensions:
+  # ─────────── 组织维度：门店 / 城市 / 大区 / 省区 ───────────
+  - name: 门店
+    dim_table: dim_store
+    dim_key: store_id
+    value_column: store_id
+    label_column: store_name
+    fact_key:
+      fact_order: store_id
+      fact_order_line: store_id
+      dws_store_day: store_id
+      dws_store_cate_day: store_id
+      ads_store_month: store_id
+    redundant: {}
+    note: |
+      事实表本来就有 store_id，直连 dim_store 一跳，是所有维度里最短的路径。
+      展示用 store_name（dim_store.store_name），分组仍用 store_id。
+
+  - name: 城市
+    dim_table: dim_store
+    dim_key: store_id
+    value_column: city
+    fact_key:
+      fact_order: store_id
+      fact_order_line: store_id
+      dws_store_day: store_id
+      dws_store_cate_day: store_id
+      ads_store_month: store_id
+    redundant: {}
+    note: |
+      城市不是独立维表，是 dim_store 的冗余列（去重 25 个，
+      与 dim_org 里 level=4 的城市节点同名同数，2026-12-19 实查）。
+      走 store_id 一跳后 GROUP BY city 即可，不必再 JOIN dim_org。
+
+  - name: 大区
+    dim_table: dim_org
+    dim_key: org_id
+    value_column: org_name
+    dim_filter:
+      level: 2
+    fact_key:
+      fact_order: store_id
+      fact_order_line: store_id
+      dws_store_day: store_id
+      dws_store_cate_day: store_id
+      ads_store_month: store_id
+    redundant: {}
+    bridge:
+      table: dim_store
+      fact_column: store_id
+      dim_column: org_id
+    note: |
+      两跳：fact.store_id = dim_store.store_id
+            dim_store.org_id = dim_org.org_id
+      再 WHERE dim_org.level = 2 取到 5 个节点（华东/华南/华中/西南/华北）。
+      **不得用 dim_org.parent_id 过滤**（见 add_extra_context._org_section）——
+      dim_org 是 4 层树（level 1 总部 / 2 大区 / 3 省区 / 4 城市），
+      不含门店层；辖域一律靠 path 前缀或 level，不靠 parent_id 递归。
+
+  - name: 省区
+    dim_table: dim_org
+    dim_key: org_id
+    value_column: org_name
+    dim_filter:
+      level: 3
+    fact_key:
+      fact_order: store_id
+      fact_order_line: store_id
+      dws_store_day: store_id
+      dws_store_cate_day: store_id
+      ads_store_month: store_id
+    redundant: {}
+    bridge:
+      table: dim_store
+      fact_column: store_id
+      dim_column: org_id
+    note: |
+      与大区同表同列，只差 level（3 = 省区，15 个节点）。
+      level 是 tinyint，过滤时写 dim_org.level = 3，不要写成字符串。
+
+  # ─────────── 商品维度：一级品类 ───────────
+  - name: 一级品类
+    dim_table: dim_product
+    dim_key: product_id
+    value_column: category_l1
+    # 只声明**真能切**这张维度的表。fact_order 没有 product_id 也没有
+    # category_l1（实查列：order_id/store_id/date_id/channel_id/member_id/
+    # order_amount/order_qty/discount_amount），故不列入——列入即错误声明。
+    fact_key:
+      fact_order_line: product_id
+    redundant:
+      fact_order_line: category_l1
+      dws_store_cate_day: category_l1
+    note: |
+      fact_order_line 与 dws_store_cate_day 都带 category_l1 **物理冗余列**，
+      命中 redundant 就直接 GROUP BY category_l1，不必 JOIN dim_product。
+      冗余列与 dim_product.category_l1 同源，2026-12-19 实查取值一致（9 类）。
+      fact_order 切不了品类（只有 store_id 没有商品列），要按品类分析必须
+      用 fact_order_line 明细或 dws_store_cate_day 汇总。
+
+  # ─────────── 交易维度：渠道类型 ───────────
+  - name: 渠道类型
+    dim_table: dim_channel
+    dim_key: channel_id
+    value_column: channel_type
+    fact_key:
+      fact_order: channel_id
+    redundant: {}
+    # 不需要 bridge：fact_order 直接就有 channel_id，
+    # 声明 bridge 会让连接写成 fact_order.channel_id = fact_order.channel_id 自连接。
+    note: |
+      只有 fact_order 带 channel_id。dws_store_day / dws_store_cate_day /
+      ads_store_month 三张汇总表都没有渠道列，**渠道维度切不了这三张表**——
+      这是事实约束，不是遗漏。要按渠道切，必须回到 fact_order 明细。
+      dim_channel 只有 2 个 channel_type（线下/线上）。
+
+# 按指标裁剪的例外声明。
+#
+# 当前为空，表示「所有指标都可按上面声明的全部维度切」。
+# 这不是偷懒：24 个指标里没有一个只能切部分维度——某个指标在哪张表上
+# 能切哪些维度，已由各维度的 fact_key / redundant 精确表达
+# （例如渠道类型只有 fact_order 支持）。
+#
+# 若将来出现「某指标物理上只能切门店」这类约束，在此加一条即可，
+# dimensions_for() 会自动收窄：
+#   metric_overrides:
+#     labor_efficiency: [ 门店, 城市 ]
+metric_overrides: {}

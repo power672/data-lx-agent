@@ -22,6 +22,7 @@ from datetime import datetime
 from langgraph.runtime import Runtime
 
 from app.agent.context import DataAgentContext
+from app.agent.dimension_map import dimension_section
 from app.agent.nodes.resolve_time import expand_key
 from app.agent.state import DataAgentState, DateInfoState
 from app.core.log import logger
@@ -146,7 +147,50 @@ def _time_section(time_range: dict | None, bounds: dict | None = None) -> str:
     return "\n\n".join(parts)
 
 
-def build_scope_hint(org_scope, time_range, bounds: dict | None = None) -> str:
+def _dimension_metric_name(metric_infos) -> str | None:
+    """取本次问句的**主指标**名，用于维度声明裁剪。
+
+    取第一个即可：`filter_metric` 已按可见性与问句相关度排过序，
+    首位就是最相关的那个。多指标同时出现（如「GMV 和订单量」）时，
+    按主指标取维度是安全的——两者可切维度由事实表决定，
+    当前没有任何指标声明了 metric_overrides 收窄，故结果相同。
+
+    拿不到指标（未召回/全部被过滤）时返回 None，
+    `dimensions_for(None)` 会返回全量维度，比返回空清单有用：
+    空清单会让模型以为「什么都不能切」，从而放弃 GROUP BY。
+    """
+    for info in metric_infos or []:
+        name = (info or {}).get("name")
+        if name:
+            return str(name)
+    return None
+
+
+def _fact_table_hint(table_infos) -> str | None:
+    """猜本次最可能用的**事实表**，用于给精确的连接写法。
+
+    只在能确定时才给：恰好一张 fact 表被保留时用它；
+    有事实表也有维表时，取第一张 fact 表（`merge_retrieved_info`
+    已把相关表排在前面）。判断不出就返回 None，退化为通用写法。
+    """
+    names = [str((t or {}).get("name") or "") for t in table_infos or []]
+    facts = [n for n in names if n.startswith("fact_") or n.startswith("dws_") or n.startswith("ads_")]
+    if not facts:
+        return None
+    # 明细事实表优先于汇总表：fact_ 前缀能切最多维度
+    for f in facts:
+        if f.startswith("fact_"):
+            return f
+    return facts[0]
+
+
+def build_scope_hint(
+    org_scope,
+    time_range,
+    bounds: dict | None = None,
+    metric_infos=None,
+    table_infos=None,
+) -> str:
     """组织段可选，日期写法模板恒在——返回空串的情况已不存在。
 
     改前「两段都未识别时返回空串」；改后日期模板恒定输出，
@@ -154,11 +198,21 @@ def build_scope_hint(org_scope, time_range, bounds: dict | None = None) -> str:
     「scope_hint 是否为空」日志仍保留，用于观察组织段是否命中。
 
     `bounds` 为数据边界（见 `DWMysqlRepository.fetch_data_bounds`），
-    缺省 None 时不注入——既有调用方（含 36 条基线）行为不变。
+    缺省 None 时不注入——既有调用方行为不变。
+
+    `metric_infos` / `table_infos`（2026-12-19，M4 第 2 步）：
+    给了就追加【可切维度】段，缺省 None 时不追加——
+    既有测试与调用方（只传前三个参数）行为完全不变。
     """
     sections = [_time_section(time_range, bounds)]
     if org_scope:
         sections.insert(0, _org_section(org_scope))
+    if metric_infos is not None or table_infos is not None:
+        dim_text = dimension_section(
+            _dimension_metric_name(metric_infos), _fact_table_hint(table_infos)
+        )
+        if dim_text:
+            sections.append(dim_text)
     return "\n\n".join(sections)
 
 
@@ -265,7 +319,15 @@ async def add_extra_context(state: DataAgentState, runtime: Runtime[DataAgentCon
             logger.warning("读取数据边界失败，本次不注入：{}", exc)
 
     # 5. 语义槽注入文本（未识别时段落为空，行为与变更前一致）
-    scope_hint = build_scope_hint(state.get("org_scope"), time_range, bounds)
+    #    metric_infos / table_infos 用于【可切维度】段（M4 第 2 步）；
+    #    本节点位于 filter_metric 之后，两者均已就绪。
+    scope_hint = build_scope_hint(
+        state.get("org_scope"),
+        time_range,
+        bounds,
+        state.get("metric_infos"),
+        state.get("table_infos"),
+    )
 
     logger.info(
         "附加上下文：日期信息 {}，数据库信息 {}，scope_hint 是否为空 {}",

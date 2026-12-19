@@ -21,6 +21,7 @@ from uuid import NAMESPACE_DNS, uuid5
 from langchain_huggingface import HuggingFaceEmbeddings
 from omegaconf import OmegaConf
 
+from app.agent.dimension_map import validate_dimensions
 from app.conf.meta_config import MetaConfig
 from app.core.log import logger
 from app.models.es.value_info_es import ValueInfoEs
@@ -77,6 +78,12 @@ class MetaKnowledgeService:
 
     async def build(self, file_path: Path):
         """构建元数据知识库主流程。"""
+        # 0. 维度声明校验（最先跑：声明错了就没必要 truncate 已有数据）
+        #    conf/dimension.yaml 与物理库不符即 raise，见 app/agent/dimension_map.py。
+        #    刻意放在最前面：truncate_all 会清空 4 张 meta 表，
+        #    若校验放在清空之后才失败，库就处在半残状态，还得重建一次。
+        await validate_dimensions(self.dw_mysql_repository)
+
         # 1. 加载配置
         meta_config = self._load_config(file_path)
         logger.info("业务配置加载完成")

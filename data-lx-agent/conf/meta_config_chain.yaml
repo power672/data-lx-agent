@@ -6,11 +6,11 @@
 tables:
   - name: dim_org
     role: dim
-    description: 组织树维度表，总部—大区—省区—城市—门店五层，用 path 前缀做辖域过滤。
+    description: 组织树维度表，共 4 层（level 1 总部×1 / 2 大区×5 / 3 省区×15 / 4 城市×25，不含门店层），用 path 前缀做辖域过滤；门店经 dim_store.org_id 关联。
     columns:
       - { name: org_id,    role: primary_key,  description: 组织唯一标识。, alias: [组织ID, 机构ID], sync: false }
       - { name: org_name,  role: dimension,    description: 组织名称，如华东大区、湖南、长沙。, alias: [组织, 组织名称, 大区, 省区, 城市], sync: true }
-      - { name: org_type,  role: dimension,    description: 组织类型：总部/大区/省区/城市/门店。, alias: [组织类型, 层级类型], sync: true }
+      - { name: org_type,  role: dimension,    description: 组织类型：总部/大区/省区/城市（level 1~4，无门店类型）。, alias: [组织类型, 层级类型], sync: true }
       - { name: parent_id, role: foreign_key,  description: 父节点ID，仅表达树结构；下属门店不直接挂在其下，勿用 parent_id 过滤门店。, alias: [上级组织, 父节点ID], sync: false }
       - { name: path,      role: dimension,    description: 组织路径，前缀匹配取某节点下全部下属门店，如 o.path LIKE '/HQ/R01/%' 表示华东大区全部门店。, alias: [组织路径, 辖区路径], sync: false }
       - { name: level,     role: dimension,    description: 组织层级序号，1 总部到 5 门店。, alias: [层级, 组织层级], sync: false }
