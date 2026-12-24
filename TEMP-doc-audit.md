@@ -17,13 +17,13 @@
 > 6 项 = `06:81` 造数脚本 / `06:88` meta_config / `06:96` cases 文件名 /
 > `06:108-117` 加注 / `README:71-72` 两个旧脚本名 / `README:151` 门禁容差。
 
-- [ ] `06-落地执行清单.md:81` 造数命令 → `seed_dw_data` 是旧超市脚本，改为实际的连锁造数脚本（先 `ls app/scripts/ | grep -i seed` + `--help` 确认参数）
-- [ ] `06-落地执行清单.md:88` `-c conf/meta_config.yaml` → `conf/meta_config_chain.yaml`（跑错会**成功地把旧知识库写回去**）
-- [ ] `06-落地执行清单.md:96` `eval/cases-chain.yaml` → `eval/cases_chain.yaml`
-- [ ] `06-落地执行清单.md:108-117` 表题后加一句「本表是模板，实时状态以 `roadmap/11-进度总览.md` 为准」
-- [ ] `README.md:71` `init_dw_tables` → `init_chain_tables`（旧脚本建的是超市表）
-- [ ] `README.md:72` `conf/meta_config.yaml` → `conf/meta_config_chain.yaml`
-- [ ] `README.md:151` 门禁「通过数 < 总数 − 1」→ 该容差 12-16 已删除，改为「任一非 known_fail 用例未过即 exit 1」（先 `grep -n GATE eval/run_eval.py` 核对）
+- [x] `06-落地执行清单.md:81` 造数命令 → `seed_dw_data` 是旧超市脚本，改为实际的连锁造数脚本（先 `ls app/scripts/ | grep -i seed` + `--help` 确认参数）✅ 0690521
+- [x] `06-落地执行清单.md:88` `-c conf/meta_config.yaml` → `conf/meta_config_chain.yaml`（跑错会**成功地把旧知识库写回去**）✅ 0690521
+- [x] `06-落地执行清单.md:96` `eval/cases-chain.yaml` → `eval/cases_chain.yaml` ✅ 0690521
+- [x] `06-落地执行清单.md:108-117` 表题后加一句「本表是模板，实时状态以 `roadmap/11-进度总览.md` 为准」✅ 0690521
+- [x] `README.md:71` `init_dw_tables` → `init_chain_tables`（旧脚本建的是超市表）✅ 0690521
+- [x] `README.md:72` `conf/meta_config.yaml` → `conf/meta_config_chain.yaml` ✅ 0690521
+- [x] `README.md:151` 门禁「通过数 < 总数 − 1」→ 该容差 12-16 已删除，改为「任一非 known_fail 用例未过即 exit 1」（先 `grep -n GATE eval/run_eval.py` 核对）✅ 0690521
 
 ## A2 · 状态断言反了（17 处）
 
