@@ -15,6 +15,7 @@ M1b-1 起额外做一次**辖域交集检查**：若问句点名的组织所辖�
 from langgraph.runtime import Runtime
 
 from app.agent.context import DataAgentContext
+from app.agent.nodes.resolve_scope import fetch_store_ids_cached
 from app.agent.state import DataAgentState, OrgScopeState
 from app.core.log import logger
 
@@ -71,8 +72,16 @@ async def resolve_org(state: DataAgentState, runtime: Runtime[DataAgentContext])
     store_ids = state.get("store_ids")
     if store_ids:
         try:
-            biz_store_ids = await dw_mysql_repository.fetch_store_ids(
-                [hit["path_prefix"]]
+            # 注意这里查的是「问句命中组织所辖的门店」（业务范围），
+            # 与 state["store_ids"]（调用者的权限辖域）**是两份不同的数据**，
+            # 不能互相替代——否则 check_scope_overlap 变成自己和自己比、恒 True，
+            # C15（franchisee 问长沙）就不再被拒了。
+            #
+            # 走 resolve_scope 同一份缓存（fetch_store_ids_cached）：
+            # 两个 prefix 不同仍会各查一次库（本来就该如此），但同一 prefix
+            # 在 TTL 内复用结果，消除「同一次查询里两次拿到不同辖域」的窗口。
+            biz_store_ids = await fetch_store_ids_cached(
+                dw_mysql_repository, [hit["path_prefix"]]
             )
         except Exception as e:  # noqa: BLE001
             # 解析失败维持原有行为：不额外报错，让后续注入负责限域

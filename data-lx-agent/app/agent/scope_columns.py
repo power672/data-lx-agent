@@ -48,13 +48,33 @@ def column_sensitivity(name: str) -> str:
     return COLUMN_SENSITIVITY.get(str(name).split(".")[-1].lower(), PUBLIC)
 
 
-def column_allowed(name: str, allowed: set[str]) -> bool:
+def column_allowed(column: str, allowed: Iterable[str]) -> bool:
     """列是否对当前身份可见。
 
-    判据只有一条：列敏感级别 ∈ 身份允许集合。
-    不存在 "*" 通配——通配等于默认放行，与安全开关默认关的原则冲突。
+    判据：**public 恒放行；其余按「敏感级别 ∈ 身份允许集合」求交。**
+
+    public 为什么排在求交之前（2026-12-24，修例 1）：
+    原实现是一行 `column_sensitivity(name) in allowed`，于是 `allowed=set()` 时
+    连 public 列都判不可见。但本模块 docstring 写的是「身份集合为空 →
+    **除 public 外**全部不可见」，`auth.py` 的注释也在担心「空集合会让所有列
+    都不可见（含 public），语义错乱」——**现状与这两处描述都相反**。
+
+    同一件事「没有额外授权」，指标侧（`filter_metric.visible_to_role`）理解为
+    「放行」，列侧理解为「全拒绝」，两个默认方向相反。改完后两边一致：
+    - `allowed=["public"]`（auth 的缺省）→ 只能看 public
+    - `allowed=[]`（异常输入）→ 也只能看 public
+    两种状态不再有两种解释。
+
+    ⚠️ 非空集合下行为**完全不变**：`allowed={"public"}` 时 cost 仍被拒
+    （C18 依赖这条），`allowed={"*"}` 时 cost 仍被拒（通配已移除，不等同放行）。
+
+    参数类型放宽到 Iterable：调用方有的传 set、有的传 list、有的传 None，
+    统一在这里 `set(allowed or ())` 收口，避免每处都写 `or []`（原先 5 处各写一遍）。
     """
-    return column_sensitivity(name) in allowed
+    level = column_sensitivity(column)  # 未登记 → PUBLIC
+    if level == PUBLIC:
+        return True
+    return level in set(allowed or ())
 
 
 def _denied_output_name(select_exp, allowed: set[str]) -> Optional[str]:

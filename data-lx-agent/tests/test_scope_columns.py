@@ -89,14 +89,27 @@ def test_registered_columns_are_cost():
     assert COLUMN_SENSITIVITY == {"cost": "cost", "cost_price": "cost"}
 
 
-def test_empty_allowed_denies_sensitive():
-    """allowed=set() → 连 public 都不可见，敏感列必裁（结构性默认拒绝）。"""
-    assert column_allowed("cost", _NONE) is False
-    assert column_allowed("gmv", _NONE) is False
+def test_empty_allowed_still_allows_public():
+    """allowed=set() → public 列仍可见，敏感列必裁（2026-12-24 改）。
 
+    这条原先断言 `column_allowed("gmv", _NONE) is False`（即空集合连 public 都拒），
+    但那是**把 bug 当规格**钉住了：本模块 docstring 写的是「身份集合为空 →
+    除 public 外全部不可见」，`auth.py:105` 的注释也在担心「空集合会让所有列
+    都不可见（含 public），语义错乱」——两处描述都与旧行为相反。
+
+    旧行为还有个更实际的问题：同一件事「没有额外授权」，指标侧
+    （`filter_metric.visible_to_role`）放行、列侧全拒绝，两个默认方向相反。
+
+    改后 `allowed=set()` 与 `allowed={"public"}` 语义统一为「只能看 public」。
+    """
+    assert column_allowed("cost", _NONE) is False
+    assert column_allowed("gmv", _NONE) is True
+
+    # 裁剪行为不变：敏感列仍被删，public 列留下
     rows, trimmed = drop_invisible_columns(_ROWS_WITH_COST, _NONE)
-    assert "cost" in trimmed
+    assert trimmed == ["cost"]
     assert all("cost" not in r for r in rows)
+    assert [r["sales"] for r in rows] == [1000, 2000]
 
 
 def test_franchisee_denies_cost_allows_public():
@@ -128,14 +141,20 @@ def test_star_no_longer_wildcards():
     """`*` 不再是通配：allowed={"*"} 时 cost 仍不可见（"cost" not in {"*"}）。
 
     这条守的是 fail-closed：通配等于默认放行，与安全开关默认关的原则冲突。
-    同时确认 public 列在 {"*"} 下也判不可见——因为 "public" 也不在 {"*"} 里。
+
+    ⚠️ 2026-12-24 改：public 列在 {"*"} 下的断言从 False 改为 True。
+    原断言 `column_allowed("gmv", {"*"}) is False` 的依据是「"public" 不在 {"*"} 里」，
+    但 public 现在恒放行（见 column_allowed docstring），与是否出现在 allowed 无关。
+    要守的性质没变——**cost 在 {"*"} 下仍被拒**，这才是「通配不等于放行」的关键。
+    public 列放行不构成越权：它本来就没有敏感级别。
     """
     assert column_allowed("cost", {"*"}) is False
     assert column_allowed("cost_price", {"*"}) is False
-    assert column_allowed("gmv", {"*"}) is False
+    # public 列恒可见（与 allowed 里有什么无关）
+    assert column_allowed("gmv", {"*"}) is True
 
     rows, trimmed = drop_invisible_columns(_ROWS_WITH_COST, {"*"})
-    assert "cost" in trimmed
+    assert trimmed == ["cost"]
     assert all("cost" not in r for r in rows)
 
 
