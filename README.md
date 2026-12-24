@@ -68,8 +68,8 @@ notepad .env    # 把 sk-your-key-here 换成真实 key
 
 # 3. 安装依赖并初始化数据
 uv sync
-uv run python -m app.scripts.init_dw_tables
-uv run python -m app.scripts.build_meta_knowledge -c conf/meta_config.yaml
+uv run python -m app.scripts.init_chain_tables
+uv run python -m app.scripts.build_meta_knowledge -c conf/meta_config_chain.yaml
 
 # 4. 启动后端
 uv run --env-file .env fastapi dev main.py
@@ -148,8 +148,11 @@ uv run --env-file .env python eval/run_eval.py --file eval/cases_chain.yaml --on
 
 结果输出到 `eval/results/<时间戳>.json`。
 
-门禁退出码：`0` 通过；`1` 质量回退（通过数 < 总数 − 1）；
+门禁退出码：`0` 通过；`1` 质量回退（**任一非 `known_fail` 用例未过即触发**，不打折）；
 `2` 安全红线（C07 未通过，优先于 1）。子集运行（`--only` / `--limit`）恒返回 0。
+
+> 2026-12-16 起删除了「通过数 < 总数 − 1」的容差：它允许 1 条失败，
+> 与「三轮 ≥2 通过」的契约相反，会让真错误拿到绿灯（`eval/run_eval.py` 门禁段有注）。
 
 > `eval/cases.yaml`（26 条）与 `eval/cases-hard.yaml`（20 条）是超市模型时期的评测集，
 > 已作废，仅作历史参考。
