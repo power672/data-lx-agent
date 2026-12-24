@@ -63,7 +63,7 @@
 
 ---
 
-## 二、迭代时间线（53 个归档变更）
+## 二、迭代时间线（54 个归档变更）
 
 ### 阶段一：2026-12-05 · 初建期（16 个）
 
@@ -95,7 +95,7 @@
 `baseline-consistency`（eval 退出码、recall 异常隔离、5 条探针）、
 `openspec-compliance`（9 份基线改写为 Requirement/Scenario，`archive` 可用）
 
-### 阶段四：2026-12-11 ~ 12-19 · 工具治理与权限加固（29 个）
+### 阶段四：2026-12-11 ~ 12-24 · 工具治理与权限加固（30 个）
 
 把"靠人"的地方变成"靠机器"：
 
@@ -127,10 +127,11 @@
 `analytics-period-compare`（周期对比：可比较性判定 + 对比窗口注入）、
 `dimension-declaration`（维度声明：`conf/dimension.yaml` + 构建期校验）、
 `analysis-contribution`（贡献度分解：`plan_analysis` 固定模板，不调用 LLM）、
-`anomaly-threshold`（环比骤降：周粒度异常检测 + 阈值同源校验）
+`anomaly-threshold`（环比骤降：周粒度异常检测 + 阈值同源校验）、
+`analysis-outlier`（跨店离群：组内 z 与百分位）
 
-> **交叉校验**：16 + 4 + 4 + 29 = **53**，与 §二 标题的「53 个归档变更」
-> 及 `openspec/changes/archive/` 的实际目录数一致（2026-12-19 实查 = 53）。
+> **交叉校验**：16 + 4 + 4 + 30 = **54**，与 §二 标题的「54 个归档变更」
+> 及 `openspec/changes/archive/` 的实际目录数一致（2026-12-24 实查 = 54）。
 
 ---
 

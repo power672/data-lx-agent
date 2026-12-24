@@ -46,7 +46,7 @@ uv run python scripts/check_contracts.py --self-test                   # 探针�
 uv run python scripts/mint_token.py --persona region_east             # 签发开发 token
 uv run python app/scripts/check_graph_manifest.py                       # 节点契约一致
 uv run --env-file .env python scripts/llm_doctor.py                     # 确认当前模型端点
-# 评测（当前基线：40 条）
+# 评测（当前基线：42 条）
 uv run --env-file .env python eval/run_eval.py --file eval/cases_chain.yaml
 # 冒烟（需 token + 两个位置参数）
 uv run python scripts/mint_token.py --persona hq_admin     # 取输出的 TOKEN
@@ -92,9 +92,9 @@ data-lx-agent/frontend/  React + Echarts
   单测不调模型，仅评测与冒烟受影响。
 - **规范**：9 份基线（Requirement/Scenario 结构），openspec validate --specs 9 passed
 - **探针**：scripts/check_contracts.py 七条
-- **已归档**：53 个变更，最近为 `anomaly-threshold`（环比骤降：周粒度 + 阈值同源校验）、`analysis-contribution`（贡献度分解：固定模板）、`dimension-declaration`（维度声明 + 构建期校验）
+- **已归档**：54 个变更，最近为 `analysis-outlier`（跨店离群：组内 z 与百分位）、`anomaly-threshold`（环比骤降：周粒度 + 阈值同源校验）、`analysis-contribution`（贡献度分解：固定模板）
 - **进行中**：无
 - **下一步**：见 `openspec/roadmap/11-进度总览.md` 的「剩余工作总览」（唯一排期源）。
-  当前下一项是 ⑥ 提能力·M4 分析，之后是三期边界测试（不阻塞 M4）。
+  当前下一项是第 5 项 三期边界测试（让评测看见服务层），之后是第 6 项 AccessPlan。
 - **历史评测集**（已作废，勿作基线）：cases.yaml 26 条 100%、cases-hard.yaml 20 条 80.0%
 —— 均为超市模型时期，当前基线只用 cases_chain.yaml
