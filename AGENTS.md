@@ -40,7 +40,7 @@ propose（写变更）→ 人工 review → apply（逐任务实现 + 验收）�
 ## 验证命令
 ```powershell
 cd data-lx-agent
-uv run python -m pytest tests/ -q                                       # 守卫单测（231 条）
+uv run python -m pytest tests/ -q                                       # 守卫单测（239 条）
 uv run python scripts/check_contracts.py                                # 契约探针（7 条）
 uv run python scripts/check_contracts.py --self-test                   # 探针自检（6 条 + 覆盖率）
 uv run python scripts/mint_token.py --persona region_east             # 签发开发 token
@@ -95,6 +95,6 @@ data-lx-agent/frontend/  React + Echarts
 - **已归档**：54 个变更，最近为 `analysis-outlier`（跨店离群：组内 z 与百分位）、`anomaly-threshold`（环比骤降：周粒度 + 阈值同源校验）、`analysis-contribution`（贡献度分解：固定模板）
 - **进行中**：无
 - **下一步**：见 `openspec/roadmap/11-进度总览.md` 的「剩余工作总览」（唯一排期源）。
-  当前下一项是第 5 项 三期边界测试（让评测看见服务层），之后是第 6 项 AccessPlan。
+  当前下一项是第 6 项 三步曲 ③ AccessPlan 单点判决。
 - **历史评测集**（已作废，勿作基线）：cases.yaml 26 条 100%、cases-hard.yaml 20 条 80.0%
 —— 均为超市模型时期，当前基线只用 cases_chain.yaml

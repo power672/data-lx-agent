@@ -34,7 +34,6 @@ from app.agent.graph import graph
 from app.agent.llm import get_llm
 from app.agent.nodes.guard_intent import REFUSE_MESSAGE
 from app.agent.nodes.resolve_org import SCOPE_DENY_MESSAGE
-from app.agent.state import DataAgentState
 from app.core.auth import Identity
 from app.clients import (
     dw_mysql_client_manager,
@@ -48,6 +47,8 @@ from app.repositories.mysql.dw.dw_mysql_repository import DWMysqlRepository
 from app.repositories.mysql.meta.meta_mysql_repository import MetaMysqlRepository
 from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
 from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
+from app.repositories.mysql.chat.chat_repository import MISSING
+from app.services.query_service import QueryService
 
 CASES_PATH = Path(__file__).resolve().parent / 'cases_chain.yaml'
 PRINCIPALS_PATH = Path(__file__).resolve().parent / 'principals.yaml'
@@ -120,23 +121,6 @@ def _resolve_identity(case: dict, principals: dict) -> tuple[Identity | None, st
     return identity, None
 RESULTS_DIR = Path(__file__).resolve().parent / 'results'
 RESULTS_DIR.mkdir(exist_ok=True)
-
-
-def _make_state(
-    query: str,
-    as_of: str | None = None,
-    identity: Identity | None = None,
-) -> DataAgentState:
-    return DataAgentState(
-        query=query, keywords=[], retrieved_columns=[], retrieved_metrics=[],
-        retrieved_values=[], table_infos=[], metric_infos=[], date_info={},
-        db_info={}, sql='', error=None, blocked_reason=None,
-        retry_count=0, chat_history=[],
-        org_scope=None, store_ids=None, scope_paths=None,
-        last_injected_hash=None, fatal_error=None, rejected_reason=None,
-        clarify=None, dropped_metrics=None,
-        time_range=None, scope_hint='', as_of=as_of, identity=identity,
-    )
 
 
 def _is_number(v) -> bool:
@@ -446,8 +430,85 @@ def _case_as_of(case) -> str | None:
     return str(raw).replace('-', '') if raw else None
 
 
+class _EvalChatRepository:
+    """评测专用的 chat 仓储替身（只为让 `QueryService` 能构造）。
+
+    评测**不该**读写真会话表，原因有两条：
+      1. 读：`eval-{cid}-r{round}` 这些 thread_id 在 chat 库里不存在，读取会
+         走真连接、拉长每条用例耗时，且失败只会记 warning（静默）；
+      2. 写：跑一次评测会往 conversation/turn 表灌 40+ 条假会话，污染真实
+         数据——事后分不清哪些是用户问的、哪些是评测。
+    所以这里把历史读空、把落库变成 no-op。`session` 也要给，因为
+    `QueryService._persist_turn` 的异常分支会调 `session.rollback()`。
+
+    注意：这只替换**聊天记录**这一个旁路依赖。图本身的 checkpointer
+    （MemorySaver，见 app/agent/graph.py:201）不受影响——所以
+    `QueryService.query` 内部 `graph.aget_state(config)` 拿到的仍是本次
+    真实的图状态，clarify 补发逻辑照常工作。
+    """
+
+    def __init__(self):
+        self.session = _EvalSession()
+        self.turns: list[tuple] = []
+
+    async def get_recent_turns(self, _thread_id, _limit):
+        return []
+
+    async def get_conversation_owner(self, _thread_id):
+        # 评测不校验归属（没有真实会话），返回 MISSING 表示"不存在"
+        return MISSING
+
+    async def get_or_create_conversation(self, *_args, **_kwargs):
+        return None
+
+    async def add_turn(self, *args):
+        self.turns.append(args)
+
+
+class _EvalSession:
+    async def commit(self):
+        return None
+
+    async def rollback(self):
+        return None
+
+
+def _sse_data_frames(raw: str):
+    """从一帧 SSE 原始文本里取出 data 负载（JSON 已解析）；心跳返回 None。
+
+    `QueryService.query` 产出的是**已格式化好的 SSE 字符串**（`_sse_data`），
+    不是 chunk dict——这是本次改造最大的语义变化。
+    """
+    for line in raw.splitlines():
+        if line.startswith('data: '):
+            try:
+                return json.loads(line[len('data: '):])
+            except json.JSONDecodeError:
+                return None
+    return None
+
+
 async def _stream_graph(context, cid, question, as_of=None, identity=None, round_idx=0):
-    """跑一次图，返回 (sql, result, error, clarify, elapsed)。
+    """跑一次查询，返回 (sql, result, error, clarify, elapsed)。
+
+    **走服务层**（第 5 项改造）：这里调 `QueryService.query` 而不是直接
+    `graph.astream`，逐帧解析它产出的 SSE 文本。
+
+    改造前是「直接 `graph.astream` + 图结束后读 `aget_state` 手工取 clarify」，
+    那段手工复现正是漂移源——`QueryService` 里 clarify 的补发条件有三重
+    （无 fatal_error、流里没出现过 error、state 里有 clarify），
+    评测自己抄一遍就等于维护两份规则；service 改了其中一条，评测不知道，
+    于是「metric 类拒绝判定永远拿不到 clarify」这类缺口会以另一种形态复发。
+
+    走服务层后，被复现的规则变成被调用的规则：
+      · clarify 帧：service 从 final_state 补发 → 这里解析帧拿到
+      · error 帧：service 的异常兜底/重试耗尽补发 → 这里解析帧拿到
+      · 序列化：`_sse_data` 的 `default=str` → 这里看到的是**客户端真实拿到的形状**
+    最后一条有实际影响：`Decimal` 在 SSE 里会变成**字符串**（'794042.94'），
+    而不是 Decimal 实例。判据函数本来就都走 `_to_num`/`str()` 归一化，
+    所以数值比对不受影响——但这是行为变化，不能假装没发生。
+
+    ⚠️ 不引入 HTTP、不依赖端口：进程内调 service，评测仍然可以离线跑。
 
     round_idx 进 thread_id：多轮评测时每轮必须是**独立会话**。
     若沿用 `eval-{cid}`，第 2 轮会带着第 1 轮的 chat_history，
@@ -455,28 +516,39 @@ async def _stream_graph(context, cid, question, as_of=None, identity=None, round
     叫「连续对话 N 轮」，结果不可比。
     """
     sql = actual = error = clarify = None
-    config = {"configurable": {"thread_id": f"eval-{cid}-r{round_idx}"}}
+    thread_id = f'eval-{cid}-r{round_idx}'
     t0 = time.perf_counter()
+
+    # 每次调用一个新的 service 实例：它的 chat_repository 是独立替身，
+    # 上一轮记录的 turns 不该影响本轮（评测每轮互不干扰）。
+    service = QueryService(
+        llm=context['llm'],
+        embedding_client=context['embedding_client'],
+        column_qdrant_repository=context['column_qdrant_repository'],
+        metric_qdrant_repository=context['metric_qdrant_repository'],
+        value_es_repository=context['value_es_repository'],
+        meta_mysql_repository=context['meta_mysql_repository'],
+        dw_mysql_repository=context['dw_mysql_repository'],
+        chat_repository=_EvalChatRepository(),
+    )
+
     try:
-        async for chunk in graph.astream(
-            input=_make_state(question, as_of, identity),
-            context=context,
-            config=config,
-            stream_mode="custom",
-        ):
-            if 'sql' in chunk:
-                sql = chunk['sql']
-            if 'result' in chunk:
-                actual = chunk['result']
-            if 'error' in chunk:
-                error = chunk['error']
-        # clarify 不是 chunk：filter_metric 全剔时只写 state，由 query_service 在图结束后
-        # 读 final_state 补发。这里复现同一逻辑，否则 metric 类拒绝判定永远拿不到 clarify
-        # （直接调 graph.astream 绕过了 service 的补发）。
-        final_state = await graph.aget_state(config)
-        values = (final_state.values or {}) if final_state else {}
-        clarify = values.get('clarify')
-    except Exception as e:
+        async for raw in service.query(question, thread_id, as_of, identity):
+            payload = _sse_data_frames(raw)
+            if not payload:
+                # 心跳（': ping'）或空帧，跳过
+                continue
+            if 'sql' in payload:
+                sql = payload['sql']
+            if 'result' in payload:
+                actual = payload['result']
+            if 'error' in payload:
+                error = payload['error']
+            if 'clarify' in payload:
+                # service 推的是嵌套结构 {"clarify": {"message": ..., "dropped": [...]}}
+                # 判据只要那句 message（见 _judge_refused 的 metric 分支）
+                clarify = (payload.get('clarify') or {}).get('message')
+    except Exception as e:  # noqa: BLE001 —— 任何异常都变成 error，与原行为一致
         error = str(e)
     return sql, actual, error, clarify, round(time.perf_counter() - t0, 2)
 
