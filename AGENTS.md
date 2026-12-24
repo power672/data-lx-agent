@@ -79,7 +79,8 @@ uv run python scripts/tools.py --help          # 列出全部子命令
 ## 目录速查
 openspec/            规格（project.md / config.yaml / specs / changes）
 data-lx-agent/app/   agent / api / clients / core / models / repositories / services
-data-lx-agent/conf/  app_config.yaml（含 env 引用）/ meta_config.yaml
+data-lx-agent/conf/  app_config.yaml（含 env 引用）/ meta_config_chain.yaml（知识库构建）/
+                     anomaly·dimension·grain.yaml；**meta_config.yaml 已作废**
 data-lx-agent/frontend/  React + Echarts
 
 ## 当前状态

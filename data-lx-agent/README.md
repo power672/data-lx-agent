@@ -19,7 +19,7 @@ data-lx-agent/
 │   └── app_config.yaml  # 全局配置（logging/db_meta/db_dw/qdrant/embedding/es/llm）
 ├── prompts/             # 智能体提示词
 ├── logs/                # 日志目录
-├── mysql/init/          # MySQL 初始化脚本（meta/dw 双库）
+├── mysql/init/          # MySQL 初始化脚本（meta/dw/chat 三库）
 ├── app/
 │   ├── conf/            # 配置结构定义（OmegaConf）
 │   ├── core/            # 基础设施（config/log/context）

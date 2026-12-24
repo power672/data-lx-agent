@@ -122,7 +122,7 @@
 > 该过渡期已结束。`graph-manifest.yaml` 已于 2026-12 建立，
 > 以 manifest 为唯一权威，`add_node` 与 manifest 必须一致（`check_graph_manifest` 校验）。
 
-> 当前：`add_node` 共 15 个（`check_graph_manifest` 每次校验 15/15），
+> 当前：`add_node` 共 18 个（`check_graph_manifest` 每次校验 18/18），
 > 入口为 `guard_intent`（写意图门禁，命中即终止，不进入召回与生成）。
 > `validate_sql` 失败走 `correct_sql` 回环，重试上限 3 次。
 
@@ -148,7 +148,7 @@ data-lx-agent/
 ├── docker-compose.yml               # 基础服务编排（参考 openspec/reference/）
 ├── conf/
 │   ├── app_config.yaml              # 全局参数（logging/db_meta/db_dw/qdrant/embedding/es）
-│   ├── meta_config_chain.yaml       # 知识库同步专用（当前：14 表 / 24 指标）
+│   ├── meta_config_chain.yaml       # 知识库同步专用（当前：10 表 / 24 指标；dw 14 张链式表中的 10 张入元数据）
 │   └── meta_config.yaml             # 已作废（超市模型遗留，勿用于构建）
 ├── prompts/                         # 智能体提示词（7 个 .prompt）
 ├── eval/                            # 评测用例与结果（基线 cases_chain.yaml）
