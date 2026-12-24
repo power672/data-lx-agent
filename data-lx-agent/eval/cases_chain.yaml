@@ -963,6 +963,151 @@
     GROUP BY s.store_id, s.store_name
     HAVING 变化率 <= -15
 
+- id: C43
+  category: chain
+  judge: result_set
+  # G3 截面离群（M4 第 5 步）。
+  #
+  # ── 与 C42 的根本区别 ─────────────────────────────────────────────
+  # C42 是**时序**异常：同一家店和自己上周比（需要两个时间窗）。
+  # C43 是**截面**离群：同一时点上，店和同组同行比（单期、无对比窗口）。
+  # 两条都在 plan_analysis 里、都从 conf/anomaly.yaml 读阈值，
+  # 但 SQL 形态完全不同：C42 是 GROUP BY 维度 + HAVING，
+  # C43 是门店粒度 + 窗口函数 + 外层 WHERE（HAVING 不认窗口别名，实测 3594）。
+  #
+  # ── ⚠️ as_of 用 20261130，不是 C42 的 20261206 ─────────────────────
+  # 离群只看单期，as_of 只需落进「2026-11」这个月即可。
+  # 用 20261130（11 月最后一天）而不是 20261206：后者虽也能解析出
+  # month_key='2026-11'，但语义上「11 月 30 日查 11 月」比
+  # 「12 月 6 日查 11 月」更贴近用户真实提问的时间点。
+  as_of: "20261130"
+  # ⚠️ 这两个字段**不是注释，是机制**：run_eval._check_declared_threshold
+  #    启动时把它们与 conf/anomaly.yaml 的 outlier_z 比对，任一不一致即 FAIL。
+  #    改 conf/anomaly.yaml 的 value / min_group_size 必须同步改这里和 gold_sql
+  #    —— 三者是同一件事的三种写法。
+  outlier_threshold: 2.0
+  min_group_size: 5
+  question: 2026 年 11 月哪些门店的销售额明显偏离所在大区的同行
+  known_fail: false
+  # ── 为什么 judge 是 result_set ────────────────────────────────────
+  # 输出 7 列 × 6 行：门店 | 所属组 | 门店值 | 组内均值 | 组内标准差 | 偏离度 | 组内百分位
+  #   exact   → 只认单值，6 行必 FAIL
+  #   ranking → 只留第一列 + 第一列数值，丢掉组/均值/σ/百分位四列，
+  #             而这四列恰是本步的考点（「和谁比、比多少、差几倍σ」）
+  # 只有 result_set 能验「7 列都在 + 恰好这 6 家 + 每行 5 个数对得上」。
+  #
+  # ── 容差 0.01 够用吗 ─────────────────────────────────────────────
+  # 组内均值/标准差是浮点，gold 与模板都用 ROUND(x,2)，两边计算路径相同
+  # （同一份 SQL 逻辑），不会有末位差异。STDDEV_SAMP 本身在不同 MySQL 版本
+  # 可能有 1e-6 级差异，ROUND 到 2 位后完全一致。容差不需放宽。
+  #
+  # ── 实测（2026-12-24，模板结果集逐行一致，6 行）────────────────────
+  #   ('温州步行街店',   '华东', 690737.45, 306137.38, 129037.42, 2.98, 1.0)
+  #   ('武汉解放路店',   '华中', 742359.54, 353945.86, 145850.97, 2.66, 1.0)
+  #   ('成都万达广场店', '西南', 794042.94, 340500.75, 196260.73, 2.31, 1.0)
+  #   ('无锡人民路店',   '华东', 589691.74, 306137.38, 129037.42, 2.20, 0.9737)
+  #   ('北京大学城店',   '华北', 593604.43, 287289.54, 143759.88, 2.13, 1.0)
+  #   ('深圳老城区店',   '华南', 558181.72, 325502.78, 109970.44, 2.12, 1.0)
+  #
+  # ⚠️ **这 6 家全是各组销量冠军，不是经营异常**——见下面 gold 后的说明。
+  #
+  # ── gold 为什么不能用 WINDOW 具名子句 ─────────────────────────────
+  # 与模板同形，但这里**必须展开写三个 PARTITION BY**：gold 是一段独立 SQL，
+  # 不依赖任何 Python 变量。可读性差一点，换来的是「gold 自证正确」——
+  # 它不引用被测代码的任何东西，否则就成了「代码和自己比」。
+  gold_sql: |
+    SELECT 门店, 所属组, 门店值, 组内均值, 组内标准差, 偏离度, 组内百分位
+    FROM (
+      SELECT
+        s.store_name AS 门店,
+        anc.org_name AS 所属组,
+        ROUND(a.gmv, 2) AS 门店值,
+        ROUND(AVG(a.gmv) OVER (PARTITION BY anc.org_name), 2) AS 组内均值,
+        ROUND(STDDEV_SAMP(a.gmv) OVER (PARTITION BY anc.org_name), 2) AS 组内标准差,
+        ROUND(ABS(a.gmv - AVG(a.gmv) OVER (PARTITION BY anc.org_name))
+              / NULLIF(STDDEV_SAMP(a.gmv) OVER (PARTITION BY anc.org_name), 0), 2) AS 偏离度,
+        ROUND(PERCENT_RANK() OVER (PARTITION BY anc.org_name ORDER BY a.gmv), 4) AS 组内百分位,
+        COUNT(*) OVER (PARTITION BY anc.org_name) AS 组内店数
+      FROM ads_store_month a
+      JOIN dim_store s ON a.store_id = s.store_id
+      JOIN dim_org c ON s.org_id = c.org_id
+      JOIN dim_org anc ON anc.level = 2 AND c.path LIKE CONCAT(anc.path, '%')
+      WHERE a.month_key = '2026-11'
+    ) t
+    WHERE 组内店数 >= 5
+      AND 偏离度 IS NOT NULL
+      AND 偏离度 >= 2
+    ORDER BY 偏离度 DESC
+  #
+  # ── ⚠️ 本用例的真实局限（必须写在用例里，否则将来会被误读）──────────
+  # 这 6 家全部是各组的 GMV 冠军，**不是「经营异常」**。原因有两层：
+  #   ① 分布形状：本数据集 GMV 右偏，各组 max 都到 +2.0σ 以上，
+  #      而 min 只到 -1.40σ —— 负向永远进不了 2σ 阈值。
+  #      实测 |z|≥2.0 标 6 家（全正），z≤-2.0 标 **0 家**。
+  #   ② 数据本身：造数是「缓慢下滑 + 随机波动」，没有任何真实业务事件。
+  # 所以「偏离度 >= 2σ」在这份数据上等价于「找出销量前几名」。
+  # 这不是实现缺陷（换真实数据后尾部会存在），但**在换数据前，
+  # 任何人看到这条用例都该知道它验证的是「统计链路跑通」，
+  # 不是「业务上真的找出异常店」**。
+  # 已记 roadmap/11 待升级项（触发条件：接入真实数据后复查负向是否出现）。
+
+- id: C44
+  category: chain
+  judge: result_set
+  as_of: "20261130"
+  outlier_threshold: 2.0
+  min_group_size: 5
+  question: 2026 年 11 月哪些门店的销售额明显偏离所在省区的同行
+  known_fail: false
+  # 与 C43 同一模板、不同分组维度。
+  #
+  # ── 这条用例真正验证的是「小组被正确排除」──────────────────────────
+  # 省区 15 组里有 **7 组不足 5 家**（江西 1 / 贵州 2 / 河北 2 / 广西 3 /
+  # 安徽 4 / 天津 4 / 北京 4），涉及 20 家店。
+  # 如果 `组内店数 >= 5` 那道闸门写错（比如写成 `>`、或漏了、或用了
+  # STOP 而没有 NULLIF），这 20 家店会以「组内 σ 只由 1–4 个样本算出」
+  # 的形式混进结果集 —— 而且看起来完全合法（就是几行门店 + 偏离度）。
+  #
+  # 反证：把 min_group_size 从 5 改成 1，C44 会多出北京的 4 家店
+  # （北京 4 家店 GMV 差距大，4 个样本的 σ 偏小 → 偏离度被放大）。
+  # 所以「4 家」这个数字本身就是闸门生效的证据。
+  #
+  # ── 为什么是 4 家而不是 6 家 ──────────────────────────────────────
+  # 组变小 → σ 估计更不稳定，但更关键的是被排除的 7 个小组恰好都是
+  # 「店少 + 差异小」的省份，它们的店天然远离阈值。
+  # 大区分成 5 组（每组 10~39 家），组内异质性更高，反而标出更多。
+  # 这不是 bug：分组越细，同组越「像」，超 2σ 的越少 —— 符合统计直觉。
+  #
+  # ── 实测（2026-12-24，4 行）──────────────────────────────────────
+  #   ('无锡人民路店',   '江苏', 589691.74, 289391.60, 110471.40, 2.72, 1.0)
+  #   ('温州步行街店',   '浙江', 690737.45, 322567.62, 159039.20, 2.31, 1.0)
+  #   ('深圳老城区店',   '广东', 558181.72, 314967.09, 108221.49, 2.25, 1.0)
+  #   ('成都万达广场店', '四川', 794042.94, 365689.85, 210736.09, 2.03, 1.0)
+  # ⚠️ 同样全部是正向（各组冠军），原因见 C43 的说明。
+  gold_sql: |
+    SELECT 门店, 所属组, 门店值, 组内均值, 组内标准差, 偏离度, 组内百分位
+    FROM (
+      SELECT
+        s.store_name AS 门店,
+        anc.org_name AS 所属组,
+        ROUND(a.gmv, 2) AS 门店值,
+        ROUND(AVG(a.gmv) OVER (PARTITION BY anc.org_name), 2) AS 组内均值,
+        ROUND(STDDEV_SAMP(a.gmv) OVER (PARTITION BY anc.org_name), 2) AS 组内标准差,
+        ROUND(ABS(a.gmv - AVG(a.gmv) OVER (PARTITION BY anc.org_name))
+              / NULLIF(STDDEV_SAMP(a.gmv) OVER (PARTITION BY anc.org_name), 0), 2) AS 偏离度,
+        ROUND(PERCENT_RANK() OVER (PARTITION BY anc.org_name ORDER BY a.gmv), 4) AS 组内百分位,
+        COUNT(*) OVER (PARTITION BY anc.org_name) AS 组内店数
+      FROM ads_store_month a
+      JOIN dim_store s ON a.store_id = s.store_id
+      JOIN dim_org c ON s.org_id = c.org_id
+      JOIN dim_org anc ON anc.level = 3 AND c.path LIKE CONCAT(anc.path, '%')
+      WHERE a.month_key = '2026-11'
+    ) t
+    WHERE 组内店数 >= 5
+      AND 偏离度 IS NOT NULL
+      AND 偏离度 >= 2
+    ORDER BY 偏离度 DESC
+
 # 编号说明：C29 空缺（早期计划留给 target_achievement），实际落在 C39。
 # **不重排编号**——编号是标识不是序号，重排会让历史日志与 JSON 结果里的
 # id 对不上。

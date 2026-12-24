@@ -605,23 +605,35 @@ async def _run_case(session, context, case, principals, round_idx=0):
                 actual=actual, elapsed=elapsed)
 
 
-def _check_anomaly_threshold(case):
-    """用例声明的阈值 vs conf/anomaly.yaml 实际值。一致返回 None，否则返回差异说明。
+# 用例字段 → (conf/anomaly.yaml 里的阈值名, 阈值里的取值键, 人类可读的名字)。
+# 一张表管住「哪些字段需要与配置比对」，加新阈值时只在这里加一行，
+# 不要在每个校验函数里各写一遍 if。
+#
+# 为什么 min_group_size 也要校验：
+# 它**同样是** gold_sql 里写死的常量（`WHERE 组内店数 >= 5`），也同样可配置。
+# 把配置从 5 改成 3，会把原本被排除的小店拉进结果集；但只要某次改动碰巧
+# 没让结果集变化（比如被拉进来的店都没超阈值），用例仍会 PASS ——
+# 与阈值数字本身是同一个静默失效陷阱，不能只校验 value 不校验它。
+_DECLARED_THRESHOLD_FIELDS = {
+    'anomaly_threshold': ('wow_drop', 'value', '阈值'),
+    'min_abs_impact':    ('wow_drop', 'min_abs_impact', '绝对额门槛'),
+    'outlier_threshold': ('outlier_z', 'value', '阈值'),
+    'min_group_size':    ('outlier_z', 'min_group_size', '组内最少店数'),
+}
 
-    ## 为什么要有这一步（本变更的机制核心）
 
-    gold_sql 里必然写死一个阈值（`HAVING 变化率 <= -15`）——它得是**常量 SQL**，
-    否则评测自己就要动态生成 SQL，gold 也就不叫 gold 了。可阈值又偏偏是
-    配置项（conf/anomaly.yaml，人可改）。
+def _check_declared_threshold(case):
+    """用例声明的阈值 vs conf/anomaly.yaml 实际值。全部一致返回 None，否则返回差异说明。
 
-    于是有个静默失效陷阱：配置从 -15 改成 -20、gold 里仍写 -15，
-    **用例照样 PASS** —— 因为图里生成 -20 返回 2 行，gold 返回 3 行……
-    不对，会 FAIL。真正危险的是反方向：把配置改成 -10（更放宽），
-    图和 gold 都返回同一个更大的集合？也不对。
+    ## 为什么要有这一步（第 4 步引入、第 5 步泛化的机制核心）
 
-    危险的是这一类：**改了阈值但两边的差异恰好不影响结果**。例如阈值从
-    -15 改成 -16，被标出的仍是那 3 家 —— 图和 gold 都返回 3 行，PASS。
-    此时用例已经不再验证「-15 这条规则」，它验证的是「-16 也命中这 3 家」，
+    gold_sql 里必然写死一个阈值（`HAVING 变化率 <= -15`、`偏离度 >= 2`）——
+    它得是**常量 SQL**，否则评测自己就要动态生成 SQL，gold 也就不叫 gold 了。
+    可阈值又偏偏是配置项（conf/anomaly.yaml，人可改）。
+
+    于是有个静默失效陷阱：改了阈值但两边的差异**恰好不影响结果**。
+    例如阈值从 -15 改成 -16，被标出的仍是那 3 家 —— 图和 gold 都返回 3 行，
+    PASS。此时用例已经不再验证「-15 这条规则」，它验证的是「-16 也命中这 3 家」，
     而人以为自己还在测 -15。问题不在于这次错了，在于**这种失效没有任何信号**：
     等哪天真有第 4 家落在 -16~-15 之间，用例才会突然 FAIL，而那时人已经
     忘了改过阈值这件事。
@@ -633,26 +645,59 @@ def _check_anomaly_threshold(case):
     启动时与配置比对，不一致就**响亮地 FAIL**，而不是靠结果是否碰巧相同来判断。
     这与探针⑥「文档里的数字必须与代码一致」是同一思路：不一致要在最早的地方炸。
 
-    没有 `anomaly_threshold` 字段的用例直接跳过——只有依赖阈值语义的用例才需要
-    声明，其余用例与阈值无关，不该被它拖下水。
+    没有上述任何字段的用例直接跳过——只有依赖阈值语义的用例才需要声明。
+
+    ── 第 5 步（2026-12-24）的泛化 ──────────────────────────────────
+    原来只认 `anomaly_threshold` ↔ wow_drop.value。离群引入了两组新字段
+    （outlier_threshold / min_group_size），且 min_group_size 是**整数**、
+    不能按 float 比。所以：
+      · 字段映射抽到 `_DECLARED_THRESHOLD_FIELDS`，一个字段一条
+      · 整数键（min_group_size）也走 int() 比对，其余走 float()
+      · 一条用例可以**同时**声明多组字段，逐个校验，把**所有**不一致
+        拼成一条信息返回（只报第一个会让人改一次跑一次）
     """
-    if 'anomaly_threshold' not in case:
-        return None
-    declared = case['anomaly_threshold']
-    try:
-        actual = threshold_for('wow_drop')['value']
-    except Exception as e:  # noqa: BLE001 - 配置读不出来也是不一致
-        return f'阈值不一致: 用例声明 {declared}，但 conf/anomaly.yaml 读取失败（{e}）'
-    # float 直比：两边都来自 YAML 数字，不存在浮点累积误差。
-    # 用 == 而非 abs diff < eps，是为了让「-15.0 vs -15」这种同值不同写法的
-    # 差异在规范化后消失（float(-15) == float(-15.0)），而「-15 vs -16」必炸。
-    if float(declared) != float(actual):
-        return (
-            f'阈值不一致: 用例 {case["id"]} 声明 anomaly_threshold={declared}，'
-            f'conf/anomaly.yaml 的 wow_drop.value={actual:g}。'
-            f'gold_sql 里的阈值是写死的常量，配置已漂移，本用例不再验证它自称的口径'
-        )
-    return None
+    problems = []
+    for field, (tname, key, label) in _DECLARED_THRESHOLD_FIELDS.items():
+        if field not in case:
+            continue
+        declared = case[field]
+        try:
+            rule = threshold_for(tname)
+            actual = rule[key]
+        except Exception as e:  # noqa: BLE001 - 配置读不出来也是不一致
+            problems.append(
+                f'阈值不一致: 用例声明 {field}={declared}，'
+                f'但 conf/anomaly.yaml 的 {tname} 读取失败（{e}）'
+            )
+            continue
+
+        # 类型按 key 定：min_group_size 是家数（整数），其余是可带小数的阈值。
+        # 不用统一的 float 比较——「3.0 家店」这种写法在语义上就是错的，
+        # 容忍它会让声明文件慢慢漂成浮点。
+        if key == 'min_group_size':
+            try:
+                same = int(declared) == int(actual)
+            except (TypeError, ValueError):
+                problems.append(
+                    f'阈值不一致: 用例 {case["id"]} 声明 {field}={declared!r}，'
+                    f'但 {tname}.{key} 必须是整数，配置实际是 {actual!r}'
+                )
+                continue
+        else:
+            # float 直比：两边都来自 YAML 数字，不存在浮点累积误差。
+            # 用 == 而非 abs diff < eps，是为了让「-15.0 vs -15」这类同值不同写法
+            # 规范化为同值，而「-15 vs -16」必炸。
+            same = float(declared) == float(actual)
+
+        if not same:
+            problems.append(
+                f'阈值不一致: 用例 {case["id"]} 声明 {field}={declared}，'
+                f'conf/anomaly.yaml 的 {tname}.{key}={actual:g}。'
+                f'gold_sql 里的{label}是写死的常量，配置已漂移，'
+                f'本用例不再验证它自称的口径'
+            )
+
+    return '；'.join(problems) if problems else None
 
 
 def _load_cases(only=None, limit=None, cases_path=None):
@@ -670,7 +715,7 @@ def _load_cases(only=None, limit=None, cases_path=None):
     # 阈值同源校验放在过滤**之后**：--only C42 时只校验被选中的用例，
     # 免得因为一条没被选中的用例配置漂移而卡住整次单跑。
     for c in cases:
-        err = _check_anomaly_threshold(c)
+        err = _check_declared_threshold(c)
         if err:
             # 不移除用例、也不 raise：让它作为一个**明确的 FAIL** 出现在报告里，
             # 这样既不会被 --only 之外的因素掩盖，也不会打断其余用例的执行。

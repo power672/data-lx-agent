@@ -93,7 +93,7 @@ class DataAgentState(TypedDict):
                                                 # scope_resolve_failed / inject_failed / scope_disjoint
     clarify: Optional[str]                      # 需要反问用户时的文案（非错误，M1b-2）
     dropped_metrics: Optional[list[str]]        # 因角色不可见而被剔除的指标名（M1b-2）
-    analysis_intent: Optional[str]              # 分析意图：None | 'contribution'（M4 第 3 步）| 'anomaly'（M4 第 4 步）
+    analysis_intent: Optional[str]              # 分析意图：None | 'contribution'（M4 第 3 步）| 'anomaly'（M4 第 4 步）| 'outlier'（M4 第 5 步）
                                                 # 'contribution' 时 sql 由 plan_analysis 的固定模板
                                                 # 产出，不经 generate_sql、不调用 LLM
 

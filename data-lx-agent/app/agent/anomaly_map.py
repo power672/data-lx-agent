@@ -13,7 +13,7 @@
 调用方：
   - 运行期：`threshold_for("wow_drop")` → `plan_analysis` 用它生成异常 SQL
   - 评测期：`threshold_for("wow_drop")` → `run_eval` 的同源校验与用例里
-    写死的期望值比对，不一致直接 FAIL（见 `_check_anomaly_threshold`）
+    写死的期望值比对，不一致直接 FAIL（见 `_check_declared_threshold`）
 
 ⚠️ 阈值本身「定得对不对」无法机械校验（这是 roadmap/11 的待升级项）。
 本模块只保证「代码/用例/配置三者读的是同一个数」，不保证这个数业务上最优。
@@ -93,6 +93,23 @@ def load_anomaly_thresholds() -> dict:
                 f"阈值「{name}」的 min_abs_impact 必须是数字，实际是 {min_abs!r}"
             ) from exc
 
+        # 组内最少店数（M4 第 5 步）。
+        # 默认 0 而不是 5：wow_drop 这类**时序**阈值没有「分组」概念，
+        # 给它塞一个 5 会让读的人以为它也在按组筛。只有截面类阈值
+        # （outlier_z）才需要它，由声明里显式写出。
+        # 类型上必须是**正整数**：0.5 家店没有意义，负数更不成立。
+        min_group = spec.get("min_group_size", 0) or 0
+        try:
+            min_group = int(min_group)
+        except (TypeError, ValueError) as exc:
+            raise AnomalyDeclarationError(
+                f"阈值「{name}」的 min_group_size 必须是整数，实际是 {spec.get('min_group_size')!r}"
+            ) from exc
+        if min_group < 0:
+            raise AnomalyDeclarationError(
+                f"阈值「{name}」的 min_group_size 不能为负，实际是 {min_group}"
+            )
+
         items.append(
             {
                 "name": name,
@@ -103,6 +120,7 @@ def load_anomaly_thresholds() -> dict:
                 "value": value,
                 "basis": str(spec.get("basis") or "").strip(),
                 "min_abs_impact": min_abs,
+                "min_group_size": min_group,
                 "owner": str(spec.get("owner") or "").strip(),
                 "enabled": bool(spec.get("enabled", True)),
             }

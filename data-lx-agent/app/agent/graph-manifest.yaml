@@ -35,15 +35,17 @@ nodes:
       - 未命中不写 state
 
   - name: plan_analysis
-    reads: [query, time_range, time_range.compare_with, time_range.granularity]
-    writes: [analysis_intent, sql]
+    reads: [query, time_range, time_range.compare_with, time_range.granularity, org_scope]
+    writes: [analysis_intent, sql, clarify]
     invariants:
       - 不调用 LLM（SQL 由固定模板生成，见 2026-12-19 的 M4 第 3–4 步）
       - 未命中不写 state（三条条件缺一即 return {}）
       - 命中时写完 sql 直接去 inject_scope，不跳过辖域注入（P1）
       - 只处理已声明维度，其余退回 generate_sql
-      - 先判异常（week）再判贡献（month），「掉得最多」两套词表都有，靠粒度分流而不靠词表
-      - 异常阈值从 conf/anomaly.yaml 读取，代码里不写死数字
+      - 三条分支判定条件不同：离群**不需要** compare_with（单期截面），异常与贡献度需要（两个时间窗）
+      - 先判离群（唯一不需要对比窗口的分支），再判异常（week），最后判贡献（month）
+      - 组太小（< min_group_size）写 clarify 不写 sql，由 route_after_plan_analysis 终止；组够大但无离群则返回空结果，**不** clarify
+      - 异常与离群阈值都从 conf/anomaly.yaml 读取，代码里不写死数字
 
   - name: extract_keywords
     reads: [query]

@@ -80,7 +80,14 @@ def route_after_plan_analysis(state: DataAgentState) -> str:
     命中时去 `inject_scope` 而**不是** `validate_sql`：模板 SQL 尚未注入辖域，
     跳过 inject_scope 就等于让一个越权 SQL 直达执行层（违反铁律 P1）。
     走 inject_scope 后仍会经过 validate_sql，静态守卫与 EXPLAIN 一道不少。
+
+    `clarify` 优先于 `sql`（M4 第 5 步）：离群分支在组太小的时候
+    **只写 clarify、不写 sql**，此时必须 END，否则会带着 sql=None
+    继续走到 inject_scope。两个条件互斥（不会同时写），但判定顺序
+    写成「先 clarify」是为了让「clarify 即终止」这条不变式在一处可读。
     """
+    if state.get("clarify"):
+        return END
     return "inject_scope" if state.get("sql") else "extract_keywords"
 
 
@@ -142,7 +149,11 @@ def build_graph():
     graph_builder.add_conditional_edges(
         "plan_analysis",
         route_after_plan_analysis,
-        {"inject_scope": "inject_scope", "extract_keywords": "extract_keywords"},
+        {
+            "inject_scope": "inject_scope",
+            "extract_keywords": "extract_keywords",
+            END: END,
+        },
     )
     graph_builder.add_edge("extract_keywords", "recall_column")
     graph_builder.add_edge("extract_keywords", "recall_metric")

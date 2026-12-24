@@ -104,6 +104,25 @@ _CHANGE_WORDS = _UP_WORDS + _DOWN_WORDS + _NEUTRAL_WORDS
 # 从某一组删掉——删掉任何一处都会让对应粒度下的问句落空。
 _ANOMALY_WORDS = ("骤降", "暴跌", "异常", "掉得最多")
 
+# ── 跨店离群意图词（截面，M4 第 5 步）──────────────────────────────────
+# 与 _ANOMALY_WORDS 的区别是**参照系**不同：
+#   _ANOMALY_WORDS  = 「和自己过去比」（周环比，时序）
+#   _OUTLIER_WORDS  = 「和同组同行比」（截面，同一时点）
+# 「异常」一词两边都有——它本身不指定参照系，由粒度分流：
+#   周粒度有 compare_with → 时序异常；单期无 compare_with → 截面离群。
+# 这与「掉得最多」同时属两套词表是同一个设计：靠上下文分流，不靠词表去重。
+_OUTLIER_WORDS = (
+    "偏离", "离群", "异常", "偏离同行", "偏离所在", "明显高于同行",
+    "明显低于同行", "不寻常", "特别高", "特别低",
+)
+
+# 离群的分组维度。**不含「门店」**：一个门店自成一组的离群度恒为 0
+# （σ 无定义），把门店当组等于不做分组。
+# 也不能用 store_type / 渠道等：它们不是组织维度，`_dim_params` 不认。
+# 顺序 = **由具体到粗**（城市 > 省区 > 大区）。问句同时提到两个时取更具体的：
+# 「偏离所在城市的同行」比「偏离所在大区」的对照范围窄，更贴近「同行」语义。
+_OUTLIER_DIMS = ("城市", "省区", "大区")
+
 # 维度名 → 模板参数。键必须与 conf/dimension.yaml 的 name 一致；
 # 只做**声明里存在**的维度，声明里没有的一律不认（宁可退回模型，也不编一个）。
 _STORE_DIM = "门店"
@@ -150,6 +169,45 @@ def _hit_anomaly_intent(query: str) -> bool:
     if not any(w in query for w in _OBJECT_WORDS):
         return False
     return any(w in query for w in _ANOMALY_WORDS)
+
+
+def _hit_outlier_intent(query: str) -> bool:
+    """问句是否在问「谁/哪些**门店** …… 偏离同行/离群」。
+
+    比 `_hit_anomaly_intent` 多两道闸：
+      ① 必须出现「门店」——离群的最小单位是门店，不是品类/渠道
+      ② 必须命中 _OUTLIER_WORDS
+
+    只命中 _ANOMALY_WORDS 的「异常」**不算**离群：那句可能是
+    「本周哪些门店销售额异常」（时序，该走第 4 步）。分流由粒度与
+    compare_with 决定，见 plan_analysis 的分支顺序。
+    """
+    if not any(w in query for w in _OBJECT_WORDS):
+        return False
+    if _STORE_DIM not in query:
+        return False
+    return any(w in query for w in _OUTLIER_WORDS)
+
+
+def _match_outlier_dim(query: str) -> str | None:
+    """离群问句的**分组**维度。
+
+    与 `_match_dimension` 的关键差异：必须排除「门店」。
+    `_match_dimension` 取最长命中，而「哪些门店的销售额偏离所在大区的同行」
+    里同时有「门店」(2 字) 和「大区」(2 字)，长度相同时它按 `_SUPPORTED` 顺序
+    取到「门店」——但门店不能当分组维度（一组一家，σ 无定义）。
+
+    规则：在 `_OUTLIER_DIMS` 里找问句提到的维度，**越具体越好**
+    （省区优先于大区，因为「省区」的对照范围更窄、更符合「同行」语义）。
+    一个都没提到时返回 None，由调用方决定退化成「按大区」还是 clarify。
+    """
+    declared = {d["name"] for d in load_dimensions()["dimensions"]}
+    hits = [d for d in _OUTLIER_DIMS if d in declared and d in query]
+    if not hits:
+        return None
+    # 三者都是 2 字，长度分不出具体程度，只能按 _OUTLIER_DIMS 的顺序取第一个。
+    # 顺序因此在常量里就固定为「城市 → 省区 → 大区」，不要改。
+    return hits[0]
 
 
 def _order_direction(query: str) -> tuple[str, str]:
@@ -388,6 +446,169 @@ def build_anomaly_sql(dim_name: str, base_key: str, cmp_key: str,
     )
 
 
+# ── 跨店离群（M4 第 5 步）────────────────────────────────────────────────
+# 与上面两个 builder 的**根本差异**：
+#   贡献度 / 异常：GROUP BY 维度 → 每组一行 → 比两个时间窗
+#   离群：         **不 GROUP BY**（粒度是门店）→ 窗口函数按组算统计量 → 看自身偏离
+# 所以不复用 `_window_values()`。它算的是「SUM(CASE WHEN 时间=X THEN 度量)」，
+# 是**时间窗**；本函数需要的是「PARTITION BY 组」的**分组窗**。两者都叫窗口，
+# 但一个是时间维、一个是分组维，混用会得到一个既不分组、也比不了时间的怪 SQL。
+# 复用的只有 `_dim_params()`（维度表达式与 JOIN 路径）—— 那才是真正共通的部分。
+
+# 离群结果集的列数（7 列）。与 gold 一致，改列必须同步改用例。
+OUTLIER_COLUMNS = 7
+
+
+def build_outlier_sql(
+    dim_name: str,
+    period_key: str,
+    threshold: float,
+    min_group_size: int = 5,
+    value_col: str = "a.gmv",
+    metric_label: str = "门店值",
+) -> str:
+    """固定模板：某一期里，各门店相对**同组同行**的离群程度（截面）。
+
+    dim_name   分组维度（大区 / 省区 / 城市）。**不是**被分组的对象——
+               被比较的永远是「门店」，dim_name 只决定「谁跟谁比」。
+    period_key 单期时间键，如 `'2026-11'`（月粒度）。**没有对比窗口**：
+               离群是「同时点上店与店之间」的差异，不是时序变化。
+    threshold  偏离度阈值（σ 倍数）。由调用方从 conf/anomaly.yaml 的
+               outlier_z 读入，不在这里写死。
+    min_group_size 组内最少店数。低于此数的组整组不参与判定。
+    value_col  被比较的度量表达式（默认 `a.gmv`；可传 `a.gmv/s.area_sqm` 等）。
+
+    ── 为什么是两层 SQL（这是本模板唯一不能省的复杂度）──────────────
+    单层写不出来。实测 MySQL 8.0.46：
+        SELECT ..., ABS(x - AVG(x) OVER (...))/... AS z ... HAVING z >= 2
+        → ERROR 3594: You cannot use the alias 'z' of an expression
+          containing a window function in this context.
+    `HAVING` 也不认窗口函数别名（比第 4 步的「WHERE 不认列别名」更严——
+    那里换 HAVING 就行，这里换哪个子句都不行，因为窗口在 WHERE/HAVING
+    求值**之后**才算）。所以过滤必须放到外层，对内层算好的列做 WHERE。
+
+    ── 为什么用 STDDEV_SAMP 而不是 STDDEV_POP ─────────────────────────
+    实测 n=1 时：STDDEV_SAMP → NULL，STDDEV_POP → 0.0。
+      · 选 SAMP：n=1 的组「没有离散度」→ NULL → `x/NULL` 为 NULL →
+        `NULL >= 2` 不为真 → 该店自动不入选。语义正确。
+      · 若选 POP：n=1 给 0，除以 0 —— 没有 NULLIF 就是除零报错，
+        有 NULLIF 才碰巧也不入选。**靠 NULLIF 兜住一个本就不该出现的 0，
+        不如从一开始就别产生它。**
+    两者数值也不等：n=5 时 SAMP 比 POP 大约 11.8%（实测湖北 212288 vs 189876）。
+    换函数等于换了阈值含义，不能随手改。
+
+    ── 为什么偏离度要取 ABS ─────────────────────────────────────────
+    离群是**双向**的：太高和太低都是异常（第 4 步的 wow_drop 才是单向「只标降」）。
+    阈值声明里写的是 `operator: ≥`，配合 ABS 后同时覆盖两侧。
+
+    ── 为什么组内店数也 SELECT 出来 ─────────────────────────────────
+    它是阈值判定的一部分（`组内店数 >= min_group_size`），留在结果里
+    才能让人复核「这家店是和多少家比的」。省掉它，用户看到 σ 无法判断可信度。
+    """
+    if min_group_size < 1:
+        raise ValueError(f"min_group_size 必须 ≥ 1，收到 {min_group_size}")
+
+    p = _dim_params(dim_name)
+    if p["join_sql"].find("dim_store") < 0:
+        raise ValueError(f"维度「{dim_name}」的 JOIN 里没有 dim_store，无法按门店取值")
+
+    # 组名表达式。`_dim_params` 对 大区/省区 给的是 `anc.org_name`，
+    # 对 城市 给的是 `s.city` —— 两者都能直接当 PARTITION BY 的键。
+    grp = p["dim_expr"]
+    # 组键：与大区/省区用 org_name 不同，需要保证同名的不同组不会被合并。
+    # 城市用 `s.city`（同一城市名就是一个城市），大区/省区用 `anc.org_name`
+    # （一个 org 一个名），所以**一律用 dim_expr 作为分组键**——因为
+    # `_dim_params` 里 dim_key 与 dim_expr 对这两种维度本就同值或等价。
+    # 门店维度不在此处出现（_OUTLIER_DIMS 已排除）。
+
+    fact = _MONTH_CTX["fact_table"]          # ads_store_month a
+    time_col = _MONTH_CTX["time_col"]        # a.month_key
+    join_sql = p["join_sql"]
+
+    where = f"{time_col} = '{period_key}'"
+    if p["extra_where"]:
+        where += f" AND {p['extra_where']}"
+
+    thr = f"{threshold:g}"
+
+    # 内层：门店粒度，一行一店，用窗口函数带出组内统计量。
+    # 具名 WINDOW 子句而非把 PARTITION BY 写三遍——同一个分区定义重复四次
+    # 迟早有一处改漏（改三处忘一处 → 均值按大区、σ 按省区，结果照样能跑）。
+    inner = (
+        "SELECT\n"
+        f"  s.store_name AS 门店,\n"
+        f"  {grp} AS 所属组,\n"
+        f"  ROUND({value_col}, 2) AS {metric_label},\n"
+        f"  ROUND(AVG({value_col}) OVER w, 2) AS 组内均值,\n"
+        f"  ROUND(STDDEV_SAMP({value_col}) OVER w, 2) AS 组内标准差,\n"
+        f"  ROUND(ABS({value_col} - AVG({value_col}) OVER w)\n"
+        f"        / NULLIF(STDDEV_SAMP({value_col}) OVER w, 0), 2) AS 偏离度,\n"
+        f"  ROUND(PERCENT_RANK() OVER (PARTITION BY {grp} ORDER BY {value_col}), 4)"
+        f" AS 组内百分位,\n"
+        f"  COUNT(*) OVER w AS 组内店数\n"
+        f"FROM {fact}\n"
+        f"{join_sql}\n"
+        f"WHERE {where}\n"
+        f"WINDOW w AS (PARTITION BY {grp})"
+    )
+
+    # 外层：过滤。两个条件缺一不可——
+    #   组内店数 >= min_group_size  小样本的 σ 没有统计意义，整组不判
+    #   偏离度 >= threshold         阈值过滤（偏离度已取 ABS）
+    # `偏离度 IS NOT NULL` 是必须的：n=1 时 σ 为 NULL → 偏离度为 NULL →
+    # 上面那条 `NULL >= 2` 虽不为真、已能排除，但显式写出来能让人一眼看出
+    # 「这里处理过 NULL」，不必去推演三值逻辑。
+    return (
+        "SELECT 门店, 所属组, " + metric_label + ", 组内均值, 组内标准差, 偏离度, 组内百分位\n"
+        f"FROM (\n{inner}\n) t\n"
+        f"WHERE 组内店数 >= {min_group_size}\n"
+        f"  AND 偏离度 IS NOT NULL\n"
+        f"  AND 偏离度 >= {thr}\n"
+        f"ORDER BY 偏离度 DESC"
+    )
+
+
+def build_group_size_sql(dim_name: str, period_key: str, group_name: str) -> str:
+    """查「某一个组在这一期有几家店」——组太小判定的唯一数据来源。
+
+    为什么单独一条 SQL，而不是从离群结果里数：
+    离群结果**只含超阈值的店**，数它的行数得到的是「异常店数」，
+    不是「组内店数」。拿它判「组太小」会把「组有 39 家但只有 2 家异常」
+    误判成「组只有 2 家」。
+
+    ── 为什么用 `_sql_quote` 而不是参数绑定（2026-12-24 实测纠正）────────
+    本函数最初写成 `:p` / `:g` 两个绑定参数，**跑不通**：
+        (sqlalchemy.exc.InvalidRequestError) A value is required for bind parameter 'p'
+    `DWMysqlRepository` 只有 `execute_sql(sql)`，没有带参数的执行入口
+    （参数化要动 repository 接口，为一个 COUNT 加一个方法不划算）。
+    而更糟的是失败的方式：`_run_outlier` 里那次 `try/except` 把它降级成
+    "照常生成 SQL"，于是**整条组太小闸门静默失效**——问「南昌哪些店偏离同行」
+    返回空表，用户以为「南昌没有离群店」，实际是「南昌只有 1 家店，算不出 σ」。
+    这正是本步要避免的语义错误，却被一个参数绑定写法悄悄绕过了。
+
+    改用 `_sql_quote()` 拼字面量：组名来自 `resolve_org` 从 `dim_org.org_name`
+    取出的**库内数据**（实测「南昌」/「华东」，不含引号），注入面窄；
+    但 `_sql_quote` 仍做转义，不假设它永远安全。
+    """
+    p = _dim_params(dim_name)
+    if p["join_sql"].find("dim_store") < 0:
+        raise ValueError(f"维度「{dim_name}」的 JOIN 里没有 dim_store")
+
+    where = (
+        f"{_MONTH_CTX['time_col']} = {_sql_quote(period_key)}"
+        f" AND {p['dim_expr']} = {_sql_quote(group_name)}"
+    )
+    if p["extra_where"]:
+        where += f" AND {p['extra_where']}"
+
+    return (
+        "SELECT COUNT(*) AS n\n"
+        f"FROM {_MONTH_CTX['fact_table']}\n"
+        f"{p['join_sql']}\n"
+        f"WHERE {where}"
+    )
+
+
 def _period_key_of(key: str | None, granularity: str | None) -> str | None:
     """时间键 → 该粒度的周期键；格式与 granularity 不符则返回 None。
 
@@ -414,17 +635,177 @@ def _period_key_of(key: str | None, granularity: str | None) -> str | None:
 _GRAN_FIELD = {"week": "week_key", "month": "month_key"}
 
 
+def _sql_quote(value: str) -> str:
+    """把字符串转成 MySQL 字面量（单引号内，反斜杠与单引号转义）。
+
+    为什么需要它：`build_group_size_sql` 要按组名过滤，而组名来自
+    `resolve_org` 从 `dim_org.org_name` 取出的值。那条路径是**库内数据**，
+    不是原始用户文本，注入面很窄；但「窄」不等于「没有」——
+    org_name 是配置/造数写进去的，不该假设它永远不含引号。
+    做一个几行的转义，比在这里论证「不可能有引号」便宜。
+    （真正的参数化要改 repository 接口，为一个 COUNT 加一个方法不划算。）
+    """
+    return "'" + str(value).replace("\\", "\\\\").replace("'", "''") + "'"
+
+
+def _too_small_message(group_name: str, n: int, min_group: int) -> str:
+    """组太小 → 反问文案。
+
+    文案里必须给出三条信息，缺一条用户就没法行动：
+      ① 哪个组 + 实际几家   （「南昌只有 1 家店」）
+      ② 为什么算不出        （「少于 5 家，无法计算组内分布」）
+      ③ 怎么办              （「改为按大区看 / 直接看这几家店的绝对数值」）
+    只写「数据不足」等于把问题抛回给用户。
+    """
+    return (
+        f"{group_name}只有 {n} 家店，少于 {min_group} 家，无法计算组内分布"
+        f"（标准差在小样本上没有统计意义）。"
+        f"要不要改为按大区看，或直接看这几家店的绝对销售额？"
+    )
+
+
+# org level → 分组维度名。问句点名的组织属于哪一层，就用那层当分组维度。
+# 例：「上海各门店偏离同行」→ org_scope.level=3（省区）→ 按省区比。
+# 拿 level 反推比在问句里再猜一次城市名可靠：level 来自 dim_org 的真实数据。
+_LEVEL_TO_DIM = {2: "大区", 3: "省区", 4: "城市"}
+
+
+async def _run_outlier(query: str, time_range: dict, state, runtime) -> dict:
+    """离群分支：判组大小 → 生成模板 SQL 或写入 clarify。
+
+    分三种结局，**必须区分**（这是本步最容易把「没有」说成「算不出」的地方）：
+
+      组内店数 < min_group_size → clarify    「这个组算不出」
+      组够大 + 有人超阈值       → 正常 SQL   「这几家偏离」
+      组够大 + 无人超阈值       → 正常 SQL   「没有异常」（空结果，不 clarify）
+
+    后两种**走同一条 SQL**：模板不预判有没有结果，直接查。
+    空结果就是「无异常」，是一条合法答案，不该反问用户。
+    若按「先查有没有超阈值的店，没有就 clarify」写，就把
+    「无异常」误报成「无法计算」——正是本步要避免的语义错。
+
+    判定时机在**模板生成阶段**（这里），不是执行后：
+    执行后拿不到「组里本来有几家店」（结果集只含超阈值的店），
+    那时候想区分已经晚了。
+    """
+    writer = runtime.stream_writer
+    dim_name = _match_outlier_dim(query)
+
+    # 问句没提分组维度 → 默认按大区（唯一 5 组全部 ≥10 家的层级）。
+    # 不反问：用户问「哪些店偏离同行」时，「同行」最自然的默认理解就是同大区。
+    # 但**必须在 stage 里说明按什么分的**，否则用户不知道对照范围。
+    if dim_name is None:
+        dim_name = "大区"
+        logger.info("plan_analysis：离群问句未指明分组维度，默认按大区")
+
+    # 单期：离群只用 month_key，不看 compare_with。
+    period_key = _period_key_of(time_range.get(_GRAN_FIELD["month"]), "month")
+    if not period_key:
+        logger.info(
+            "plan_analysis：离群意图但月键不可用（month_key={}，granularity={}），不命中",
+            time_range.get("month_key"), time_range.get("granularity"),
+        )
+        return {}
+
+    rule = threshold_for("outlier_z")
+    min_group = rule["min_group_size"]
+
+    # ── 组太小闸门 ────────────────────────────────────────────────────
+    # 只在问句**点名了具体组织**时才查。没点名 = 全局扫描所有组，
+    # 各组的店数由 SQL 的 `组内店数 >= N` 逐个过滤，
+    # 不需要（也不该）在校验阶段挑一个组来代表全体。
+    #
+    # `resolve_org` 认 dim_org 里 level 2–4 的组织名，**城市名也在其中**：
+    # 实测 `dim_org` 的 level=4 节点与 `dim_store.city` 的 25 个值是同一套
+    # （交集 25/25，两向差集皆空）。所以「南昌」能被识别成 level=4，
+    # 下面这条闸门对它有效——「南昌只有 1 家店」会走 clarify（已实测）。
+    #
+    # ⚠️ 但闸门算的是「组里**总共有**几家店」，不看「当前用户**能看见**几家店」。
+    #    两者在按大区/省区受限的身份下会分叉：某区域用户被收窄到 6 家店，
+    #    问「哪些店偏离所在大区的同行」时，闸门数到华东 39 家（≥5，放行），
+    #    而 `inject_scope` 会把参与计算的店截成 6 家 —— σ 变成「这 6 家内部」
+    #    的离散度，组名却仍写「华东」。此时结果是错的，但不报错、格式也对。
+    #    修法要拿 `state["store_ids"]`（权限辖域）与组大小比，不是拿 org_scope
+    #    （业务范围）比——两者在 resolve_scope 的 docstring 里明确是两回事，
+    #    混用会把 hq 用户的正常问句也误调到更细的层级（实测过一次，已回滚）。
+    #    已记 roadmap/11 待升级项，触发条件是「出现按区域受限身份的离群用例」。
+    org_scope = state.get("org_scope") or {}
+    group_name = org_scope.get("org_name")
+    scope_level = org_scope.get("level") or 0
+
+    if group_name:
+        scope_dim = _LEVEL_TO_DIM.get(scope_level or 0, dim_name)
+        sql_n = build_group_size_sql(scope_dim, period_key, group_name)
+        repo = runtime.context["dw_mysql_repository"]
+        try:
+            rows = await repo.execute_sql(sql_n)
+            n = int(rows[0]["n"]) if rows else 0
+        except Exception as exc:
+            # 查组大小失败不该让整条链路挂掉——降级为「照常生成 SQL」，
+            # 由 SQL 自己的 `组内店数 >= N` 过滤。
+            # 但**必须记 warning**：静默降级会让「组太小」这个语义丢失。
+            logger.warning("plan_analysis：查组大小失败，降级为直接生成 SQL：{}", exc)
+            n = None
+
+        if n is not None and n < min_group:
+            msg = _too_small_message(group_name, n, min_group)
+            writer({"stage": f"样本不足：{group_name}仅 {n} 家店"})
+            logger.info(
+                "plan_analysis：离群意图但组太小（{}={} 家 < {}），改为 clarify，不生成 SQL",
+                group_name, n, min_group,
+            )
+            return {"analysis_intent": "outlier", "clarify": msg}
+        if n is not None:
+            logger.info("plan_analysis：组大小校验通过（{}={} 家 ≥ {}）", group_name, n, min_group)
+
+    sql = build_outlier_sql(
+        dim_name, period_key, rule["value"],
+        min_group_size=min_group,
+    )
+    writer({"stage": f"离群检测：按{dim_name}比较同行分布"})
+    logger.info(
+        "plan_analysis：命中离群意图，分组维度={}，期间={}，阈值=偏离度{:g}σ（来自 conf/anomaly.yaml 的 {}），"
+        "组内最少 {} 家，SQL 由固定模板生成（未调用 LLM）",
+        dim_name, period_key, rule["value"], rule["name"], min_group,
+    )
+    logger.info("离群模板 SQL：\n{}", sql)
+    writer({"sql": sql})
+    return {"analysis_intent": "outlier", "sql": sql}
 async def plan_analysis(state: DataAgentState, runtime: Runtime[DataAgentContext]):
-    """识别贡献度 / 异常意图并生成固定模板 SQL；不命中则什么都不写。"""
+    """识别贡献度 / 异常 / 离群意图并生成固定模板 SQL；不命中则什么都不写。
+
+    三条分支的判定条件**不完全相同**（这是本节点最容易改错的地方）：
+
+        ║ 分支       ║ 意图词          ║ 需要 compare_with ║ 需要维度 ║
+        ║ anomaly    ║ _ANOMALY_WORDS  ║ **要**（两窗）    ║ 要       ║
+        ║ outlier    ║ _OUTLIER_WORDS  ║ **不要**（单期）  ║ 要       ║
+        ║ contribution║ _CHANGE_WORDS  ║ **要**（两窗）    ║ 要       ║
+
+    离群不需要对比窗口——它是「同一时点上店与店之间」的差异。
+    若把它放在 `cmp_key` 检查之后，问「哪些店偏离同行」会因为
+    `compare_with=None` 直接 return {}，整条分支永远走不到。
+    """
     query = state.get("query") or ""
     time_range = state.get("time_range") or {}
     granularity = time_range.get("granularity")
 
-    # 先判异常，再判贡献——「掉得最多」两套词表都有，靠粒度分流。
-    # 顺序不能反：反了之后周粒度的「掉得最多」会先落进贡献度分支，
-    # 而贡献度只支持月，于是 return {} 退回模型，异常路径永远走不到。
+    # ── ① 离群优先：它是唯一**不需要对比窗口**的分支，必须先分流 ──────────
+    # 顺序理由：放在后面就要先过 cmp_key 检查，而没有对比窗口正是离群的常态。
+    # 但也要让位给「周粒度 + 异常词」的时序场景——
+    # 「本周哪些门店销售额异常」含「异常」但问的是环比骤降，
+    # 判别式：周粒度 **且** 有 compare_with **且** 命中 _ANOMALY_WORDS。
+    is_outlier = _hit_outlier_intent(query)
     is_anomaly = granularity == "week" and _hit_anomaly_intent(query)
     is_contrib = _hit_change_intent(query)
+
+    # 时序异常优先于截面离群：两者词表都含「异常」，但前者有明确的
+    # 「本周 vs 上周」语义，后者才是「和同行比」。
+    if is_anomaly and time_range.get("compare_with"):
+        is_outlier = False
+
+    if is_outlier:
+        return await _run_outlier(query, time_range, state, runtime)
+
     if not (is_anomaly or is_contrib):
         return {}
 
