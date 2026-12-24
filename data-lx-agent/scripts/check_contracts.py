@@ -756,7 +756,7 @@ def main(argv: list[str] | None = None) -> int:
             print("[7/7] 证据校验            ... FAIL")
             for item in problems:
                 print(f"       - {item}")
-        print("       （LIE/STALE/BROKEN → FAIL；UNMAPPED 不致命，由 spec-traceability 补齐）")
+        print("       （LIE/STALE/BROKEN → FAIL；UNMAPPED 不致命，是真欠账，见 roadmap/11）")
     except Exception as e:  # noqa: BLE001
         failed = True
         print("[7/7] 证据校验            ... FAIL")

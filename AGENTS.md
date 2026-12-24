@@ -95,6 +95,6 @@ data-lx-agent/frontend/  React + Echarts
 - **已归档**：57 个变更，最近为 `access-plan`（列级判决收敛为 AccessPlan 单点）、`fix-permission-inconsistency`（public 恒放行 + 缓存 TTL）、`endpoint-test`（端点契约测试 8 条 + eval 改调 QueryService）
 - **进行中**：无
 - **下一步**：见 `openspec/roadmap/11-进度总览.md` 的「剩余工作总览」（唯一排期源）。
-  当前下一项是第 7 项 补 43 条需求映射（25/68 → 68/68）。
+  当前下一项是第 7 项 需求映射三态化（25/69 → 40 有验证 + 21 显式无验证 + 8 待补）。
 - **历史评测集**（已作废，勿作基线）：cases.yaml 26 条 100%、cases-hard.yaml 20 条 80.0%
 —— 均为超市模型时期，当前基线只用 cases_chain.yaml

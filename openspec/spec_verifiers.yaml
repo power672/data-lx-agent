@@ -1,17 +1,45 @@
 # 需求 ↔ 验证 的映射。每条基线 Requirement 一行。
 # 未登记的 Requirement 由 check_evidence.py --specs 报 UNMAPPED。
 #
-# 由 spec-traceability 变更补齐前 25 条（query-api 8 + sse-protocol 6 + org-scope-auth 11），
-# 其余 43 条按触发条件延后（见 changes/spec-traceability/verification.md 第七节）。
-#
 # ⚠️ 读法（重要，别把绿灯当合格证）：
 #   本文件证明的是「**证据存在**」（traceability）——这条需求有人管、有东西可指。
 #   它**不**证明「需求被满足」（verification）。
-#     · file_contains   只能证明代码里写了这个字面，不证明行为正确；
-#     · pytest_collects 只 --collect-only，**不执行**——只说明有人为它写过测试，
-#                       不说明测试现在是绿的；
-#     · manual          不自动校验，等于「有归属、无判据」。
+#     · file_contains      只能证明代码里写了这个字面，不证明行为正确；
+#     · pytest_collects    只 --collect-only，**不执行**——只说明有人为它写过测试，
+#                          不说明测试现在是绿的，更不看测试里断言了什么；
+#     · sql                能证明库里的事实（计数/列数/越界数），是本文件里最强的判据；
+#     · no_machine_check   不自动校验，但**必须写 reason 与 owner**（见下）。
 #   真正的行为验证在 pytest 与评测里，不在本文件。
+#
+# ─────────────────────────── 三态（2026-12-24 起）───────────────────────────
+# 本文件此前只有「有映射 / 没映射」两态，导致两个病：
+#   ① 无法验证的条目被迫写成 `manual`（等于「有归属、无判据」），或者干脆不登记，
+#      混进 UNMAPPED 里和「没人认领的欠账」长得一模一样；
+#   ② 覆盖率指标把 `manual` 也算进 MAPPED，于是「25/69」这个数字自己夸自己。
+# 现在改为三态，由 check_evidence.py 分别计数、分别打印：
+#   MAPPED           有机械判据，且判据**现在成立**（BROKEN 是它的反面）；
+#   no_machine_check 有归属、有理由，**明确声明不做机械判据**——它看得见，不冒充通过；
+#   UNMAPPED         没人认领（真正的欠账）。
+# `no_machine_check` 的两个必填字段：
+#   reason  为什么不能机械验证，≥20 字，须说清属于下面哪一类：
+#             · 纯结构条目（已知边界 / 验收标准 / 关系说明）→ 不产生可观测行为
+#             · 流程约束（口径变更流程 / 参数变更规则）→ 靠人遵守，无代码路径可触发
+#             · 需真实外部条件（重建幂等 / 组织解析审计）→ 成本高或需造数据
+#   owner   谁认领这条。不许写「全员」「TODO」，要写得住人的名字或角色。
+# 缺任一字段、或 reason 不足 20 字 → **BROKEN**（不是「通过」，也不是「跳过」）。
+#   为什么是 BROKEN 而不是警告：这条的目的是让「无法验证」变贵。
+#   如果删掉 reason 只是掉一行警告，那下次有人嫌长就会删掉，指标随即变好看。
+#
+# `manual` 是 `no_machine_check` 的**旧写法**，保留兼容（历史变更的
+# tasks.evidence.yaml 里在用），新条目一律用 no_machine_check。
+# 在 --specs 视图里 `manual` 与 `no_machine_check` 归入同一列（都不计入 MAPPED）。
+#
+# ─────────────────────── sql 判据的库前缀（踩过的坑）───────────────────────
+# eval_sql 连的是 **db_chat**（chat 库），不是 meta/dw。故查 meta 表必须写
+# **全限定名** `meta.metric_info`；写裸 `metric_info` 会得到
+# `Table 'chat.metric_info' doesn't exist` 而变成 BROKEN，且报错信息容易被
+# 误读成「表没了」。2026-12-24 实测：`FROM meta.metric_info` → 24，
+# `FROM metric_info` → ProgrammingError 1146。
 #
 # key 格式："{基线目录名}#{spec.md 中 ### Requirement: 后的完整标题}"
 #   标题必须逐字一致（含 [L0]/[L1]/[L2] 标记与全角括号），否则会被报成
@@ -92,12 +120,14 @@ mappings:
       那需要抓日志 handler 输出，与实现耦合较深，本变更未做。
 
   "query-api#验收标准（基线）":
-    check: manual
-    note: >-
-      5 条验收清单是汇总项，本质上等于「上面 7 条都成立」，
-      没有独立可指向的文件。逐条的映射见本基线上方 7 行。
+    check: no_machine_check
+    reason: >-
+      纯结构条目：5 条验收清单是汇总项，本质等于「上面 7 条都成立」，
+      自身不产生任何可观测行为，没有独立可指向的文件或断言。
+      逐条的真实映射见本基线上方 7 行——给汇总项再造一个判据只会重复计数。
+    owner: 后端契约负责人
 
-  # ═══════════════════════ sse-protocol（6 条）═══════════════════════
+  # ═══════════════════════ sse-protocol（7 条）═══════════════════════
 
   "sse-protocol#传输协议":
     check: file_contains
@@ -108,14 +138,16 @@ mappings:
       心跳 ": ping" 在同文件第 190 行。弱证据：不证明客户端真收到这个格式。
 
   "sse-protocol#核心字段（4 个，平级互斥，每个 chunk 仅含其一） [L0]":
-    check: file_contains
-    path: data-lx-agent/frontend/src/hooks/useSSE.ts
-    contains: "四字段互斥"
-    note: >-
-      刻意选前端而非后端：后端 query_router 里 grep 到的都是宽松判断
-      （如 sql=None），证明不了互斥；前端 applyChunk 用 'stage' in data /
-      'sql' in data / 'result' in data / 'error' in data 四条 if 顺序分派，
-      才是「四字段互斥」的真正契约执行点。
+    check: no_machine_check
+    reason: >-
+      原为 file_contains 查 useSSE.ts 里的 `"四字段互斥"` —— 那是**注释**，
+      不是行为。注释改成白话它就红，字段真被混装它反而绿，属于典型假映射。
+      换成 test_query_endpoint.py 也不成立：那 8 条只断言 `data: {"result"`
+      帧出现、401 无字节、clarify 到客户端，「四字段互斥」没有一条断言。
+      要机械验证须解析每个 chunk 的键集合并断言 |keys| == 1，
+      但 SSE 帧在 pytest 里按块到达，写出来的断言会依赖 chunk 时序（进程内测不到，
+      写了是假通过）——故本版不做，登记为显式无验证。
+    owner: 后端 SSE 协议负责人
 
   "sse-protocol#扩展字段登记表 [L1]":
     check: file_contains
@@ -127,12 +159,16 @@ mappings:
       缺口：没有任何机制拦住「推送了未登记字段」——登记表靠自觉。
 
   "sse-protocol#文案 [L2]":
-    check: file_contains
-    path: data-lx-agent/frontend/src/hooks/useSSE.ts
-    contains: "text: data.stage"
-    note: >-
-      证明 stage 只被塞进 steps 的展示文本（text 字段），没有拿去做
-      switch/if 之类的逻辑分支。L2 级，本来就不该有强证据。
+    check: no_machine_check
+    reason: >-
+      原为 file_contains 查 useSSE.ts 里的 `"text: data.stage"` —— 它证明的是
+      「stage 被塞进 text 字段」，而需求说的是「前端不得用文案做逻辑分支」。
+      两件事不同：「塞进 text」与「没拿去做 if/switch」之间没有蕴含关系，
+      查前半句不能推出后半句，属假映射。
+      「不得用文案做逻辑」是**否定性**要求，机械验证等于遍历全部前端代码找
+      `if (stage ===` 之类，既易漏又天然脆弱（改个变量名就误报）。
+      L2 级、且前端零测试，本版不做。
+    owner: 前端展示负责人
 
   "sse-protocol#前端解析契约":
     check: file_contains
@@ -145,9 +181,11 @@ mappings:
       ⚠️ 前端零测试（find 无 *.test.* / *.spec.*），这条只有实现没有回归。
 
   "sse-protocol#验收标准（基线）":
-    check: manual
-    note: >-
-      7 条验收清单是汇总项，逐条映射见本基线上方 6 行。
+    check: no_machine_check
+    reason: >-
+      纯结构条目：7 条验收清单是汇总项，自身不产生可观测行为。
+      逐条映射见本基线上方 6 行（其中一条已降为显式无验证，见核心字段那行）。
+    owner: 后端 SSE 协议负责人
 
   # ═══════════════════════ org-scope-auth（11 条）═══════════════════════
 
@@ -197,16 +235,22 @@ mappings:
       metric 205 / column 228）。
 
   "org-scope-auth#验收标准":
-    check: manual
-    note: >-
-      5 条验收清单是汇总项。其中「10 条越权用例 100% 拦截」目前只有 5 条用例，
-      见上一行；「结果集无未授权列（审计日志可查）」无自动断言。
+    check: no_machine_check
+    reason: >-
+      纯结构条目：5 条验收清单是汇总项，自身不产生可观测行为。
+      另需如实登记两个缺口：「10 条越权用例 100% 拦截」目前评测里只有 5 条
+      （C14/C15/C16/C17/C18，见上一行）；「结果集无未授权列（审计日志可查）」
+      无自动断言。给汇总项再造判据只会重复计数，故不做机械验证。
+    owner: 权限与审计负责人
 
   "org-scope-auth#与其它基线的关系":
-    check: manual
-    note: >-
-      纯文档性依赖表（引用了 sql-security / query-api / conversation-storage /
-      metric-governance 四份基线）。没有可执行的判据，也没必要造一个。
+    check: no_machine_check
+    reason: >-
+      纯结构条目：这是文档性依赖表（引用 sql-security / query-api /
+      conversation-storage / metric-governance 四份基线），
+      描述的是「需求之间怎么互相引用」，不产生任何可观测行为，
+      没有可执行的判据，也没必要造一个。
+    owner: 后端契约负责人
 
   "org-scope-auth#身份与辖域解析":
     check: file_contains
@@ -243,3 +287,423 @@ mappings:
       6 条用例，含阳性对照：证明 fatal_error 让图立即终止、下游节点不清除它。
       基线把「可重试 error 与 fatal_error 分离」写成硬约束，这个文件是唯一
       直接观测点。
+
+  # ═══════════════════ conversation-storage（8 条）═══════════════════
+  # 本基线此前 8 条全部 UNMAPPED。归属契约 [L0] 其实有 14 条测试（test_owner_scope）
+  # 一直没登记——这说明 UNMAPPED 里混着「真欠账」和「忘了登记」两种，
+  # 正是三态化要分开的东西。
+  #
+  # ⚠️ 「存储位置」与「前端契约」**本次刻意不补**，留 UNMAPPED：
+  #    · 存储位置：可以写 `SELECT COUNT(*) FROM information_schema.tables ...` 得 2，
+  #      但那证明的是「表在」，而需求要的是「读写只落 chat 库、不往 meta/dw 写」。
+  #      用一个「表存在」的判据冒充「不跨库写」，是本次要消灭的那种假映射。
+  #    · 前端契约：`dwx_thread_id` 是纯字面，`abort` 顺序没有任何测试。
+  #      两者都属于 B 档（需先写测试），见 roadmap/11 待升级项「需求映射 B 档 8 条」。
+  #   宁可让它们留在 UNMAPPED 里看得见，也不登记一条不能证明需求的判据。
+
+  "conversation-storage#表契约":
+    check: file_contains
+    path: data-lx-agent/app/repositories/mysql/chat/models/chat_turn.py
+    contains: 'UniqueConstraint("thread_id", "turn_no"'
+    note: >-
+      证明 (thread_id, turn_no) 唯一键在 ORM 里声明了（对应基线「轮次唯一」Scenario）。
+      ⚠️ 不覆盖：result_json 的 default=str 兜底在 query_service 侧（不在此文件），
+      也不覆盖「同一 thread_id 写入重复 turn_no 真的会冲突」——那需要真库写入。
+
+  "conversation-storage#归属契约 [L0]":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_owner_scope.py
+    note: >-
+      14 条用例，覆盖基线全部 5 个 Scenario：越权读取 404（test_get_other_404）、
+      owner_id 为 NULL 的历史数据（test_get_null_owner_404_for_non_hq）、
+      列表只含自己（test_list_only_own，另有 hq 对照组 test_list_hq_sees_all）、
+      续写他人会话被拒（test_query_other_thread_404）、首次写入自动归属
+      （test_new_conversation_claims_owner）。
+      另覆盖「已有的 NULL 会话不被自动认领」（test_existing_null_not_claimed）。
+      ⚠️ 不覆盖：rejected_reason = not_owner 这个字段值——测试断言了 404，
+      没有断言审计日志里记的是哪个 reason。
+
+  "conversation-storage#读取契约":
+    check: file_contains
+    path: data-lx-agent/app/services/query_service.py
+    contains: "_MAX_HISTORY"
+    note: >-
+      证明「最近 5 轮」由 _MAX_HISTORY 常量约束，且 _load_chat_history 只从
+      chat_repository.get_recent_turns 取（该函数注释明写「chat_history 唯一来源是
+      MySQL，不再调用 graph.aget_state」）。
+      ⚠️ 不覆盖：没有任何单测断言 get_recent_turns 真返回 5 条——
+      test_query_endpoint 与 test_silent_termination 里的同名方法都是桩。
+
+  "conversation-storage#写入契约":
+    check: no_machine_check
+    reason: >-
+      判据强度不足 + 需求本身有一个真实缺口：
+      ① 唯一可查的字面是 `[:20]`（title 取问题前 20 字），而 `[:20]` 是任何
+         切片都会命中的泛字面，真改成 `[:50]` 它也照样绿——覆盖不了需求。
+      ② 更关键：需求写「客户端断开且既无 sql 也无 error 时**不写**」，
+         但 _persist_turn → add_turn 是**无条件**写入（chat_repository.py:146
+         直接构造 ChatTurn），异常分支同样落库。这半条根本不存在，
+         不是「没测」而是「没实现」。
+      ③ 「写库失败只记日志不影响 SSE」由 try/finally + except 体现，无测试。
+      结论：不登记判据，改为显式无验证，并把缺口写在这里与 roadmap/11。
+    owner: 会话存储负责人
+
+  "conversation-storage#API 契约":
+    check: file_contains
+    path: data-lx-agent/app/api/routers/conversation_router.py
+    contains: '"/api/conversations/{thread_id}"'
+    note: >-
+      证明详情与删除两条路径已注册（同一字面出现两次，第 90 与 113 行）；
+      列表路径 "/api/conversations" 在同文件第 75 行。
+      行为侧由 test_owner_scope 的 14 条覆盖（列表/详情/删除各自的正反用例）。
+      ⚠️ 不覆盖「不得改变 /api/query 的 SSE 四字段」——那是 sse-protocol 的事。
+
+  "conversation-storage#已知限制":
+    check: no_machine_check
+    reason: >-
+      纯结构条目：这是「如实登记已知降级」的清单（DECIMAL 经 default=str 变字符串、
+      前端需把数字字符串视为度量否则图表降级为表格、重建期间查询可能短暂失败）。
+      它描述的是**已接受的缺陷**，不是待实现的行为，机械验证只能在
+      「缺陷被修掉」时变红——那正是它不该红的时候。
+    owner: 前端展示负责人
+
+  # ═══════════════════ eval-contract（4 条）═══════════════════
+
+  "eval-contract#用例集":
+    check: no_machine_check
+    reason: >-
+      判据强度不足，不足以充当映射：唯一可机械化的锚点是 file_contains
+      `category: scope`（证明该字段有取值），而基线要求的是「每条含
+      id/category/judge/question/as_of、id 全局唯一、非 refused 必须有 gold_sql、
+      gold_sql 能过 EXPLAIN」——这些**一条都没有测试断言**
+      （test_known_fail_reason.py 只守 known_fail 三字段）。
+      用一个键名冒充用例集完整性，正是本次要消灭的假映射；
+      要真验证须写一个遍历全部用例的 schema 校验，属 B 档。
+    owner: 评测与质量负责人
+
+  "eval-contract#判定器":
+    check: no_machine_check
+    reason: >-
+      判据强度不足：现有测试只覆盖了两个判据的**已知取值**——
+      test_result_set_judge.py（14 条，result_set 的多重集/位置对齐/容差）
+      与 test_ranking_judge.py（7 条）。
+      而基线最硬的那句是「**未知 judge 值 SHALL 判失败，不得静默通过**」，
+      没有任何测试喂进未定义的 judge 去断言它 FAIL；
+      exact / single / top1 / rows / empty / refused / one_of 这 7 类的分派
+      也没有直接单测。用两个文件的「收集到 N 条」冒充「判定器按契约分派」，
+      会让「有人给 result_set 写了测试」看起来像「判定器全对」。
+    owner: 评测与质量负责人
+
+  "eval-contract#门禁":
+    check: no_machine_check
+    reason: >-
+      判据强度不足：唯一能查的是 file_contains `sys.exit(2)`（证明安全红线那条
+      退出码写在代码里），但三条退出码**全都没有测试**——没有任何用例去跑
+      run_eval 并断言 returncode。门禁逻辑写错了（例如 C07 那段被挪到
+      exit 1 之后、或 subset 的 exit 0 提前 return），本文件照样绿。
+      要真验证须用 subprocess 跑子集并断言退出码，属 B 档。
+    owner: 评测与质量负责人
+
+  "eval-contract#已知边界":
+    check: no_machine_check
+    reason: >-
+      流程约束：两个 Scenario 分别规定「护栏退化时阻断合并、定位召回/口径/时间」
+      与「known_fail 必须写 disabled 原因与解除条件」——都是人在评审时执行的处置
+      纪律，没有代码路径可触发。「退化即阻断」这一条已由门禁退出码间接覆盖，
+      重复建判据只会两次计数。
+    owner: 评测与质量负责人
+
+  # ═══════════════════ metric-governance（14 条）═══════════════════
+
+  "metric-governance#唯一来源 [L0]":
+    check: sql
+    query: >-
+      SELECT COUNT(*) FROM meta.metric_info
+      WHERE enabled = 0
+        AND (disabled_reason IS NULL OR TRIM(disabled_reason) = '')
+    expect: "0"
+    note: >-
+      证明「enabled=false 必须写 disabled_reason」全部落实（实测 0 条违规），
+      这是「唯一来源」里可机械化的那半条。
+      ⚠️ 库前缀不可省：eval_sql 连的是 chat 库，写裸 metric_info 会成 BROKEN。
+      ⚠️ 不覆盖基线真正的主体：「指标定义只能来自 metric_info，不许写进提示词/
+      代码/前端计算」。那需要全仓 grep 公式字面，无法用一个标量断言。
+
+  "metric-governance#指标条目结构（M0-5 后生效） [L1]":
+    check: sql
+    query: >-
+      SELECT COUNT(*) FROM information_schema.columns
+      WHERE table_schema = 'meta' AND table_name = 'metric_info'
+        AND column_name IN
+            ('formula','unit','enabled','version','effective_from',
+             'visible_roles','disabled_reason')
+    expect: "7"
+    note: >-
+      证明基线要求的 7 个字段全部落在表里（实测 7/7）。
+      「口径变更时 version 递增旧版保留」这半条没有实现也无测试，见「口径变更流程」。
+
+  "metric-governance#24 个指标的范围 [L1]":
+    check: sql
+    query: SELECT COUNT(*) FROM meta.metric_info
+    expect: "24"
+    note: >-
+      证明指标总数为 24（实测），且每个 enabled=false 都有 disabled_reason
+      （见「唯一来源」那行的独立断言，实测 0 条违规）。
+      ⚠️ 刻意**不**断言启用/停用条数：基线明写「那是数据的函数，不是设计常量」，
+      本文件此前踩过把 20/4 写进契约随即过期的坑，此处不重复。
+
+  "metric-governance#口径变更流程 [L0]":
+    check: no_machine_check
+    reason: >-
+      流程约束：七步（提案 → 影响评估 → 评审 → 改 YAML → 重建 → 评测 → 归档）
+      是人的工作流，跨 4 个系统、无单一代码路径可触发，机械验证只能看到
+      「version 有没有 +1」这一个末梢，看不到前面六步做没做。
+      version 递增的字面已在「指标条目结构」那行登记。
+    owner: 指标治理负责人
+
+  "metric-governance#口径正确性的证明方式 [L0]":
+    check: no_machine_check
+    reason: >-
+      需真实外部条件 + 人工判断：要求每个启用指标都有「手写 gold SQL、
+      至少 1 条评测用例、边界说明（除零/空结果/闭店门店/跨月周）」三件套。
+      前两件可由 eval/cases_chain.yaml 与 gold_sql 交叉核对，但「边界说明」
+      是对文字的完备性判断，没有可判定的形式；且用例与指标的对应关系
+      部分散在 stage 文案里，无法稳定解析。
+    owner: 指标治理负责人
+
+  "metric-governance#验收标准":
+    check: no_machine_check
+    reason: >-
+      纯结构条目：5 条验收清单是汇总项，自身不产生可观测行为，逐条映射见本基线上方基线上方各行。
+      ⚠️ 其中第 1 条「启用 = 20、停用 = 4」**已经过期**（实际 17/7，
+      2026-12-16 停用了 yoy / sssg / closure_rate），基线正文自己也没改；
+      这条不该被任何判据锁死，否则会逼着人去改数迁就文档。
+    owner: 指标治理负责人
+
+  "metric-governance#已知边界":
+    check: no_machine_check
+    reason: >-
+      纯结构条目：超范围口径的登记表（集团/加盟结算、同比可比日、排名口径），
+      声明「这些不在本期范围」。它约束的是**不许答**，而「不许答」只在
+      用户真问到该口径时才可观测，代价极高且不可穷举。
+    owner: 指标治理负责人
+
+  "metric-governance#metric_info 结构":
+    check: sql
+    query: >-
+      SELECT COUNT(*) FROM information_schema.columns
+      WHERE table_schema = 'meta' AND table_name = 'metric_info'
+    expect: "12"
+    note: >-
+      证明表恰好 12 列（实测 12），与基线「12 列」逐字一致。
+      「既有 5 列的类型与可空性不得改动」由迁移脚本的对称性守卫
+      （tests/test_migration_symmetry.py，2 条）覆盖上下行。
+      ⚠️ 不覆盖基线里「旧数据可读」那个 Scenario——需要真造旧行。
+
+  "metric-governance#停用指标的存储与召回":
+    check: file_contains
+    path: data-lx-agent/app/services/meta_knowledge_service.py
+    contains: "停用指标不进向量库"
+    note: >-
+      该注释所在分支即实现：第 324 行 `if not metric_info.enabled:` 直接跳过
+      向量写入，而 MySQL 侧仍按 enabled=0 落档（第 285 行）。对应基线
+      「重建时 Qdrant 点数比全启用时少 1，且该指标仍在 MySQL」。
+      ⚠️ 不覆盖点数差：那需要跑重建并数点数，本文件做不到。
+      行为侧另有 tests/test_disabled_metrics.py（2 条）守「停用理由仍成立」。
+
+  "metric-governance#配置层日期类型":
+    check: file_contains
+    path: data-lx-agent/app/services/meta_knowledge_service.py
+    contains: "def _parse_date"
+    note: >-
+      该函数即基线要求的转换点：`date.fromisoformat(v) if v else None`，
+      注释明写「空值返回 None，格式错抛 ValueError」，对应「坏值必须报错」Scenario。
+      ⚠️ 不覆盖「不写入数据库」——那是构造失败的连带结果，本断言看不出来。
+      另：_parse_date **零单测**（grep tests/ 无命中），行为正确性无回归守护。
+
+  "metric-governance#链式模型元数据范围":
+    check: sql
+    query: SELECT COUNT(*) FROM meta.table_info
+    expect: "10"
+    note: >-
+      证明表数量为 10（实测），与基线「dw 库的 10 张链式表」一致。
+      指标侧 24 见「24 个指标的范围」那行。
+      ⚠️ 不覆盖「停用项可解释」Scenario——那要看 disabled_reason 与数据源的
+      对应是否合理，属人工判断。
+
+  "metric-governance#重建幂等":
+    check: no_machine_check
+    reason: >-
+      需真实外部条件：验证幂等要连续跑两次完整重建，再比对 meta 四表计数与
+      Qdrant 点数完全不变。这依赖 MySQL + Qdrant + Embedding 三者同时可用，
+      单次约数分钟，不适合放进每次 check_evidence；且重建本身会 truncate，
+      在并发开发环境下跑它是破坏性的。
+    owner: 元数据与索引负责人
+
+  "metric-governance#指标口径（formula）":
+    check: sql
+    query: >-
+      SELECT COUNT(*) FROM meta.metric_info
+      WHERE enabled = 1
+        AND formula REGEXP '(SUM|COUNT|AVG|MAX|MIN)\\([a-z]\\.'
+    expect: "0"
+    note: >-
+      证明启用指标的 formula 里没有短别名（实测 0 条违规，如 SUM(f.order_amount)）。
+      正则只抓「聚合函数紧跟单字母加点」这一种最典型的形态。
+      ⚠️ 不覆盖：非聚合位置的短别名（如 WHERE f.store_id = 1）抓不到；
+      也不覆盖「formula 不得写 JOIN」——那需要更完整的 SQL 解析。
+
+  "metric-governance#表级 role 词汇":
+    check: sql
+    query: >-
+      SELECT COUNT(*) FROM meta.table_info
+      WHERE role NOT IN ('dim', 'fact', 'agg')
+    expect: "0"
+    note: >-
+      证明 role 越界数为 0（实测），对应基线「只能是 dim/fact/agg 三者之一」。
+      NOT IN 会漏掉 NULL：若某表 role 为 NULL，本查询不把它算作越界。
+      实测 role 全非空，故当前不构成缺口——但换库后要重新确认这一点。
+
+  # ═══════════════════ retrieval-contract（5 条）═══════════════════
+  #
+  # ⚠️ 「三路召回参数」「三路缺一不可」「融合规则」**本次刻意不补**，留 UNMAPPED：
+  #    · 三路召回参数：一个 file_contains 只能锁三个值里的一个（0.6/5、0.6/20、
+  #      0.6/5），且基线要求的是「参数漂移时可追溯」——那是流程，
+  #      查一个字面既不覆盖参数是否真被用上，也不覆盖漂移。
+  #    · 三路缺一不可：`召回失败，已跳过` 是纯字面，证明的是「写了这句日志」，
+  #      需求要的是「一路挂掉时另两路照常返回」，没有任何测试做过这种注入。
+  #    · 融合规则：三路结果互不覆盖需要一个能同时喂三路的集成测试，现在没有。
+  #    三条都属 B 档（需先写测试），见 roadmap/11 待升级项「需求映射 B 档 8 条」。
+  #    这正是三态化要守住的线：**有字面可查** ≠ **有需求可证**。
+
+  "retrieval-contract#变更规则 [L0]":
+    check: no_machine_check
+    reason: >-
+      流程约束：要求调参时「跑 13 条护栏三轮、单轮不低于 12/13、记录日期与原因、
+      单独提交」。这四条都是提交纪律，没有代码路径可触发；能机械化的只有
+      「三轮评测结果」这一末梢，而那已经在 eval-contract#门禁 里覆盖，
+      此处重复登记会让同一次跑评测被计两次。
+    owner: 召回链路负责人
+
+  "retrieval-contract#已知边界":
+    check: no_machine_check
+    reason: >-
+      纯结构条目：登记三项未实现（rerank 重排、向量分与全文分加权融合、
+      关键词数量不固定），要求「如实回复未实现，不假装已有重排」。
+      这是对回答口径的约束，只在用户问到时才可观测，无法机械断言。
+    owner: 召回链路负责人
+
+  # ═══════════════════ semantic-slots（3 条，全部 B 档）═══════════════════
+  # 3 条全在 B 档（本次不补，保持 UNMAPPED）：
+  #   组织范围解析（detect_org，5 个 Scenario）、相对时间解析（detect_time，4 个
+  #   Scenario）、节点契约一致。前两个是**纯函数、零单测**——最容易测却没测，
+  #   是最该尽快补的欠账，见 roadmap/11 待升级项。
+  # 刻意**不**在这里写占位条目：写了会变成「有映射」，反而抹掉欠账的可见性。
+  # 这正是三态化要守住的一条线——UNMAPPED 必须能表示「真欠账」。
+
+  # ═══════════════════ sql-security（9 条）═══════════════════
+
+  "sql-security#四道防线（纵深防御） [L0]":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_sql_guard.py
+    note: >-
+      19 条用例（含 param 展开），覆盖第一道（只读白名单，test_rejects 的
+      5 个形态含多语句/嵌套写/INTO OUTFILE）与第四道的静态部分
+      （笛卡尔积 test_cartesian_rejects、危险函数 test_dangerous_function_rejected）。
+      ⚠️ 不覆盖四道防线「按顺序」这件事：没有测试断言第一道在第二道之前跑。
+      第二道（EXPLAIN）需真库，第三道（只读账号）是数据库权限，
+      两者在本文件里都没有证据。
+
+  "sql-security#SQL 清洗与提取契约（app/agent/sql_utils.py）":
+    check: no_machine_check
+    reason: >-
+      实现存在但**零单测**：grep tests/ 对 strip_markdown_fence /
+      strip_sql_comments / extract_sql / is_readonly_sql 四个函数名全无命中。
+      基线要求「清洗顺序：先剥离代码块 → 去注释 → 再前缀匹配」，
+      顺序正确性只能靠读代码；用一个 file_contains 指向函数定义等于什么也没证明。
+      该补测试不补，属真欠账（已记入 roadmap/11 待升级项）。
+    owner: SQL 安全负责人
+
+  "sql-security#拦截对象（命中即拒绝，绝不允许执行）":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_sql_guard.py
+    note: >-
+      test_rejects 的 5 个参数化形态直接对应基线「命中文档列的一切写操作」：
+      分号多语句、WITH 里嵌 DELETE、INTO OUTFILE、DROP TABLE、空串。
+      与「四道防线」共用同一文件（19 条），不是两条独立证据。
+      ⚠️ 不覆盖：基线正文列举的 INSERT / UPDATE / TRUNCATE / ALTER / CREATE /
+      GRANT / REPLACE 里，只有 DELETE / DROP 被显式喂进测试，其余靠
+      「非 SELECT/WITH 一律拒」的白名单逻辑兜住——逻辑正确，但没有逐项用例。
+
+  "sql-security#校验失败处理":
+    check: file_contains
+    path: data-lx-agent/app/agent/nodes/correct_sql.py
+    contains: "MAX_SQL_RETRY = 3"
+    note: >-
+      证明重试上限是 3（基线「重试上限 3 次」）。路由侧在 graph.py:100
+      `if retry_count >= MAX_SQL_RETRY: return END`，即到 3 次转终止。
+      白名单拦截抛 ValueError 在 execute_sql.py:40。
+      ⚠️ 不覆盖：没有任何测试跑满 3 次重试去断言第 4 次不再进 correct_sql。
+      「校验失败进纠错」这个 Scenario 无直接观测点。
+
+  "sql-security#验收标准（基线）":
+    check: no_machine_check
+    reason: >-
+      纯结构条目：6 条验收清单是汇总项，自身不产生可观测行为，逐条映射见
+      本基线上方 5 行。其中「清洗逻辑有单测覆盖」这条**实际不成立**
+      （见 SQL 清洗那行的说明），汇总项若做成判据会把这个缺口一起藏起来。
+    owner: SQL 安全负责人
+
+  "sql-security#AST 静态校验":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_sql_guard.py
+    note: >-
+      这是基线里覆盖最好的需求：test_rejects 的 5 个形态逐一对应 4 个 Scenario
+      ——嵌套写（WITH t AS (DELETE ...)）、多语句（分号分隔）、解析失败即拒
+      （INTO OUTFILE）、合法只读不被误拦（test_allows_readonly 3 个正例含
+      (SELECT 1) UNION (SELECT 2)）。实现走 sqlglot AST（sql_guard.py:71
+      parse_sql + :100 assert_readonly），不是前缀匹配。
+      ⚠️ 不覆盖「返回可读原因」：测试只断言抛 GuardError，不看 message 内容。
+
+  "sql-security#行数上限":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_sql_guard.py
+    note: >-
+      三条用例精确对应两个 Scenario：test_ensure_limit_appends_for_detail
+      （无 LIMIT 的明细 → 追加 1000）、test_ensure_limit_keeps_pure_aggregate
+      （纯聚合不追加）、test_ensure_limit_appends_for_group_by
+      （有 GROUP BY 按明细处理）。实现 sql_guard.py:169 ensure_limit(cap=1000)。
+
+  "sql-security#笛卡尔积拦截":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_sql_guard.py
+    note: >-
+      test_cartesian_allows_join_with_on（正例）+ test_cartesian_rejects
+      （参数化，含 JOIN 缺 ON 与 FROM a, b 逗号隐式连接）。
+      实现 sql_guard.py:135 assert_no_cartesian，CROSS JOIN 也 fail-closed 拒。
+
+  "sql-security#查询超时":
+    check: file_contains
+    path: data-lx-agent/app/repositories/mysql/dw/dw_mysql_repository.py
+    contains: "STATEMENT_TIMEOUT_MS = 60_000"
+    note: >-
+      证明 60 秒服务端超时常量与基线一致，同处注释记了依据
+      （合法查询实测 24~30 秒，30 秒会误杀）。
+      ⚠️ 不覆盖「超时时返回 error 事件而非 HTTP 500」——那要靠
+      test_silent_termination.py 的三条（心跳不杀任务 / 总超时发 error 帧 /
+      重试穷尽发 error 帧），但它们测的是 QueryService 的总超时，
+      不是数仓 STATEMENT_TIMEOUT 的 3024 错误码。
+
+  # ═══════════════════ sse-protocol 补 1 条（终止帧不变式）═══════════════════
+
+  "sse-protocol#终止帧不变式 [L0]":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_silent_termination.py
+    note: >-
+      3 条用例，精确对应基线的三条不变式：test_heartbeat_does_not_cancel_slow_step
+      （心跳不中止慢节点）、test_total_timeout_emits_error_frame（总超时必发
+      error 帧）、test_retry_exhausted_emits_error_frame（重试穷尽必发 error 帧）。
+      ⚠️ **本条此前只登记在 check_contracts.py 的 L0_MAP 里**，没进本文件——
+      两份登记表不同步的实例之一。现补上，L0_MAP 与 yaml 就此对齐这一条。
+      ⚠️ pytest_collects 只证明收集到 3 条，不证明它们现在是绿的。
+

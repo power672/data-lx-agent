@@ -59,7 +59,23 @@ CHANGES = REPO / "openspec" / "changes"
 SPECS = REPO / "openspec" / "specs"
 SPEC_VERIFIERS = REPO / "openspec" / "spec_verifiers.yaml"
 
-CHECK_TYPES = {"sql", "file_exists", "file_contains", "pytest_collects", "manual"}
+CHECK_TYPES = {
+    "sql",
+    "file_exists",
+    "file_contains",
+    "pytest_collects",
+    "manual",
+    "no_machine_check",
+}
+
+# `no_machine_check` 的两个必填字段，以及 reason 的最小长度。
+# 为什么要有长度下限：写成 `reason: 无` / `reason: 做不了` 同样能过，
+# 那就退化成 `manual` 的老问题（「有归属、无判据」），本次变更等于白做。
+# 20 字（Python len，中文算 1）约等于一句完整的话，
+# 足够逼出「属于三类里的哪一类 + 为什么不打算做」这两个信息。
+NO_MACHINE_CHECK_REQUIRED = ("reason", "owner")
+NO_MACHINE_CHECK_MIN_REASON = 20
+
 
 
 # ─────────────────────────── 证据求值 ───────────────────────────
@@ -175,11 +191,40 @@ def eval_pytest_collects(check: dict) -> tuple[bool, str]:
     return True, f"收集到 {m.group(1)} 个测试"
 
 
+def eval_no_machine_check(check: dict) -> tuple[bool, str]:
+    """「明确声明无法机械验证」的检查器。
+
+    它**不做任何外部校验**，只校验声明本身是否完整。这不是偷懒，是本变更
+    的核心设计：『无法验证』必须是一个**需要写理由才能占据的状态**，
+    而不是「随便写个条目就算映射」或「干脆不登记、混进 UNMAPPED」。
+
+    三种状态因此变得可区分：
+      · MAPPED           —— 有机械判据，且判据现在成立；
+      · no_machine_check —— 有归属、有理由、明确不做机械判据（且**看得见**）；
+      · UNMAPPED         —— 没人认领（这才是欠账）。
+
+    缺 reason / owner / reason 太短，一律判 BROKEN，而不是判「通过」——
+    否则任何一个手滑删字段的动作都会让覆盖率悄悄变好看。
+    """
+    for field in NO_MACHINE_CHECK_REQUIRED:
+        value = check.get(field)
+        if not isinstance(value, str) or not value.strip():
+            return False, f"no_machine_check 缺少 {field}（必填）"
+    reason = str(check["reason"]).strip()
+    if len(reason) < NO_MACHINE_CHECK_MIN_REASON:
+        return False, (
+            f"no_machine_check 的 reason 太短（{len(reason)} 字 < "
+            f"{NO_MACHINE_CHECK_MIN_REASON} 字），无法据此判断为何不做机械验证"
+        )
+    return True, f"no_machine_check（owner={str(check['owner']).strip()}）"
+
+
 EVALUATORS = {
     "sql": eval_sql,
     "file_exists": eval_file_exists,
     "file_contains": eval_file_contains,
     "pytest_collects": eval_pytest_collects,
+    "no_machine_check": eval_no_machine_check,
 }
 
 
@@ -188,6 +233,11 @@ def eval_check(check: dict) -> tuple[bool, str]:
     if kind not in CHECK_TYPES:
         return False, f"未知 check 类型: {kind}"
     if kind == "manual":
+        # `manual` 是 no_machine_check 的旧写法：有归属、无判据、无理由。
+        # 保留兼容（历史变更的 tasks.evidence.yaml 里在用），
+        # 但 spec_verifiers.yaml 的新条目一律用 no_machine_check。
+        # ⚠️ 不要顺手把 manual 改成走 eval_no_machine_check——
+        # 那会让所有历史 tasks.evidence.yaml 立刻 BROKEN。
         return True, "manual"
     return EVALUATORS[kind](check)
 
@@ -357,9 +407,10 @@ def run_specs() -> int:
     print(f"基线 Requirement 共 {len(reqs)} 条；已登记映射 {len(mappings)} 条")
     print()
 
-    counts = {"MAPPED": 0, "BROKEN": 0, "UNMAPPED": 0}
+    counts = {"MAPPED": 0, "NO_MACHINE": 0, "BROKEN": 0, "UNMAPPED": 0}
     broken: list[tuple[str, str]] = []
     unmapped: list[str] = []
+    no_machine: list[tuple[str, str]] = []
 
     for cap, title in reqs:
         key = f"{cap}#{title}"
@@ -369,17 +420,33 @@ def run_specs() -> int:
             unmapped.append(key)
             continue
         ok, detail = eval_check(check if isinstance(check, dict) else {})
-        if ok:
-            counts["MAPPED"] += 1
-        else:
+        if not ok:
             counts["BROKEN"] += 1
             broken.append((key, detail))
+        elif isinstance(check, dict) and check.get("check") in ("no_machine_check", "manual"):
+            # ⚠️ 关键：显式无验证的条目**不并入 MAPPED**。
+            # 并进去会让「40 有验证 + 21 无验证」显示成「61 已映射」，
+            # 指标立刻变成自我安慰——这正是本次变更要修的病。
+            # `manual` 也归到这一类：它是旧写法，语义与 no_machine_check 相同
+            # （有归属、无判据），只是少了 reason 与 owner 两个字段。
+            counts["NO_MACHINE"] += 1
+            no_machine.append((key, detail))
+        else:
+            counts["MAPPED"] += 1
 
-    for state in ("MAPPED", "BROKEN", "UNMAPPED"):
+    print(f"  {'MAPPED':<9} {counts['MAPPED']:>3} 条  （有机械判据且当前成立）")
+    print(f"  {'no_chk':<9} {counts['NO_MACHINE']:>3} 条  （显式声明无机械验证，见下）")
+    for state in ("BROKEN", "UNMAPPED"):
         print(f"  {state:<9} {counts[state]:>3} 条")
         if state == "BROKEN":
             for key, why in broken:
                 print(f"        {key} → {why}")
+
+    if no_machine:
+        print()
+        print("  显式无机械验证明细（有归属、有理由，不计入 MAPPED）：")
+        for key, detail in no_machine:
+            print(f"        {key}（{detail}）")
 
     if unmapped and len(unmapped) <= 8:
         print()
@@ -393,10 +460,27 @@ def run_specs() -> int:
         print(f"  ⚠ 映射键在基线中找不到（键已过期）: {', '.join(extra)}")
 
     print()
+    total = sum(counts.values())
+    print(
+        f"  合计 {total} 条 = MAPPED {counts['MAPPED']} + "
+        f"no_machine_check {counts['NO_MACHINE']} + "
+        f"UNMAPPED {counts['UNMAPPED']}（BROKEN {counts['BROKEN']} 不计入）"
+    )
+    if total != len(reqs):
+        # 分母对不上说明 parse_requirements 与映射键之间有一边错位，
+        # 这时候任何一个百分比都不可信——直接判失败，别让它静默漂移。
+        print(f"  ✗ 计数与基线条数不符：{total} != {len(reqs)}")
+        return 1
+
+    print()
     if counts["BROKEN"]:
         print(f"[check_evidence] FAIL：{counts['BROKEN']} 条 BROKEN")
         return 1
-    print(f"[check_evidence] PASS（无 BROKEN；UNMAPPED {counts['UNMAPPED']} 条待补齐）")
+    print(
+        f"[check_evidence] PASS（无 BROKEN；"
+        f"MAPPED {counts['MAPPED']} / no_machine_check {counts['NO_MACHINE']} / "
+        f"UNMAPPED {counts['UNMAPPED']} 条待补齐）"
+    )
     return 0
 
 
