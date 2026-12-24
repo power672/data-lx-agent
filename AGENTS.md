@@ -92,7 +92,7 @@ data-lx-agent/frontend/  React + Echarts
   单测不调模型，仅评测与冒烟受影响。
 - **规范**：9 份基线（Requirement/Scenario 结构），openspec validate --specs 9 passed
 - **探针**：scripts/check_contracts.py 七条
-- **已归档**：54 个变更，最近为 `analysis-outlier`（跨店离群：组内 z 与百分位）、`anomaly-threshold`（环比骤降：周粒度 + 阈值同源校验）、`analysis-contribution`（贡献度分解：固定模板）
+- **已归档**：55 个变更，最近为 `endpoint-test`（端点契约测试 8 条 + eval 改调 QueryService）、`analysis-outlier`（跨店离群：组内 z 与百分位）、`anomaly-threshold`（环比骤降：周粒度 + 阈值同源校验）
 - **进行中**：无
 - **下一步**：见 `openspec/roadmap/11-进度总览.md` 的「剩余工作总览」（唯一排期源）。
   当前下一项是第 6 项 三步曲 ③ AccessPlan 单点判决。
