@@ -7,6 +7,7 @@
 from langgraph.runtime import Runtime
 
 from app.agent.context import DataAgentContext
+from app.agent.access_plan import AccessPlan
 from app.agent.scope_columns import column_allowed
 from app.agent.state import (
     ColumnInfoState,
@@ -131,8 +132,7 @@ async def merge_retrieved_info(state: DataAgentState, runtime: Runtime[DataAgent
     #   ① 第 1 步根据 metric.relevant_columns 从 meta 补入列
     #   ② 第 4 步补入每表的主键/外键（column_info 里 role=primary_key/foreign_key）
     # 这两处补进来的列没经过召回层过滤。若此处不再拦，不可见列会直接进 prompt。
-    identity = state.get("identity")
-    allowed = set(identity.get("visible_cols") or []) if identity else set()
+    allowed = (state.get("access_plan") or AccessPlan.from_identity(state.get("identity"))).allowed
     dropped_columns: list[str] = []
     for table_info in table_infos:
         kept_columns = []

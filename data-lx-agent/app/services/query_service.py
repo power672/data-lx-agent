@@ -151,6 +151,7 @@ def _build_state(
         scope_hint="",
         as_of=as_of,
         identity=identity,
+        access_plan=None,
     )
 
 

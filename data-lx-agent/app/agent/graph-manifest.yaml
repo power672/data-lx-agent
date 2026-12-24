@@ -11,11 +11,12 @@ nodes:
 
   - name: resolve_scope
     reads: [identity]
-    writes: [store_ids, scope_paths, fatal_error]
+    writes: [store_ids, scope_paths, access_plan, fatal_error]
     invariants:
       - 不调用 LLM
-      - 缓存 key = (role, sorted(org_paths))
+      - 缓存 key = (sorted(org_paths))，TTL 60s
       - 解析为空即拒绝
+      - access_plan 在成功分支产出；失败分支不产出（None = 未经过本节点）
 
   - name: resolve_org
     reads: [query, store_ids]
@@ -54,7 +55,7 @@ nodes:
       - 不调用 LLM
 
   - name: recall_column
-    reads: [keywords]
+    reads: [keywords, identity, access_plan]
     writes: [retrieved_columns]
     invariants:
       - 调用 embedding + Qdrant
@@ -66,13 +67,13 @@ nodes:
       - 调用 embedding + Qdrant
 
   - name: recall_value
-    reads: [keywords]
+    reads: [keywords, identity, access_plan]
     writes: [retrieved_values]
     invariants:
       - 调用 ES
 
   - name: merge_retrieved_info
-    reads: [retrieved_columns, retrieved_metrics, retrieved_values]
+    reads: [retrieved_columns, retrieved_metrics, retrieved_values, identity, access_plan]
     writes: [table_infos, metric_infos]
     invariants:
       - 不调用 LLM
@@ -84,7 +85,7 @@ nodes:
       - 调用 LLM
 
   - name: filter_metric
-    reads: [metric_infos]
+    reads: [metric_infos, identity]
     writes: [metric_infos]
     invariants:
       - 调用 LLM
@@ -127,7 +128,7 @@ nodes:
       - 上限 3 次
 
   - name: execute_sql
-    reads: [sql]
+    reads: [sql, identity, access_plan]
     writes: [result]
     invariants:
       - 只读

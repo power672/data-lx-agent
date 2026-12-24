@@ -11,6 +11,7 @@ from langchain_core.prompts import PromptTemplate
 from langgraph.runtime import Runtime
 
 from app.agent.context import DataAgentContext
+from app.agent.access_plan import AccessPlan
 from app.agent.scope_columns import column_allowed
 from app.agent.state import DataAgentState
 from app.core.log import logger
@@ -72,8 +73,7 @@ async def recall_value(state: DataAgentState, runtime: Runtime[DataAgentContext]
         # 而 ES 里没有敏感级别信息，得先去 meta 捞一批允许的列名再塞进查询——
         # 那会把一次检索变成「先查 meta 再查 ES」的两次往返，且列集合可能很大。
         # 节点内过滤只需一次遍历，且与 recall_column 的判据完全一致。
-        identity = state.get("identity")
-        allowed = set(identity.get("visible_cols") or []) if identity else set()
+        allowed = (state.get("access_plan") or AccessPlan.from_identity(state.get("identity"))).allowed
         kept_values = []
         dropped_values = []
         for value in retrieved_values:

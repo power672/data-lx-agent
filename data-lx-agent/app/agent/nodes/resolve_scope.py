@@ -11,6 +11,7 @@ import time
 
 from langgraph.runtime import Runtime
 
+from app.agent.access_plan import AccessPlan
 from app.agent.context import DataAgentContext
 from app.agent.state import DataAgentState
 from app.core.log import logger
@@ -120,4 +121,16 @@ async def resolve_scope(state: DataAgentState, runtime: Runtime[DataAgentContext
 
     logger.info("辖域解析完成：role={} paths={} stores={}", role, org_paths, len(store_ids))
     writer({"stage": f"辖域解析完成（{len(store_ids)} 家门店）"})
-    return {"store_ids": list(store_ids), "scope_paths": list(org_paths)}
+    return {
+        "store_ids": list(store_ids),
+        "scope_paths": list(org_paths),
+        # 列级判决在此产出（第 6 项 ③）：本节点是图上最早同时具备
+        # 「行（store_ids）」与「列（identity.visible_cols）」输入的位置。
+        # identity 全程不可变（唯一写入点 query_service._build_state），
+        # 故后续节点读本对象与「各自从 identity 现算」完全等价。
+        #
+        # ⚠️ 失败分支（identity is None / 辖域为空 / 查库异常）**不产出**本字段：
+        # None 让「未经过 resolve_scope」与「判定为无权限」可区分——
+        # 后者是 fatal_error 明确拒绝，不是静默放行（P1 铁律）。
+        "access_plan": AccessPlan.from_identity(identity),
+    }

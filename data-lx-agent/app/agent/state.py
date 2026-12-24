@@ -4,8 +4,9 @@ State = 图运行过程中实时更新的「流动数据」。
 所有字段强类型，禁止裸 dict / Any。
 """
 
-from typing import Optional, TypedDict
+from typing import NotRequired, Optional, TypedDict
 
+from app.agent.access_plan import AccessPlan
 from app.core.auth import Identity
 from app.models.es.value_info_es import ValueInfoEs
 from app.models.qdrant.column_info_qdrant import ColumnInfoQdrant
@@ -85,6 +86,11 @@ class DataAgentState(TypedDict):
     retry_count: int                            # 纠错重试计数（约束 L4）
     chat_history: list[dict]                    # 历史对话（多轮记忆，[{"query","sql"}]）
     identity: Optional[Identity]                # 当前请求身份（M1b-1），未鉴权为 None
+    access_plan: NotRequired[Optional[AccessPlan]]  # 列级可见性单点判决（第 6 项 ③），
+                                                # 由 resolve_scope 产出；None 表示「未经过 resolve_scope」
+                                                # （与「判定为无权限」不同，后者是明确拒绝）。
+                                                # NotRequired：只有 query_service._build_state 显式给值，
+                                                # 测试/脚本里的最小 state 不必补。
     store_ids: Optional[list[str]]              # 权限辖域内的门店 ID（resolve_scope 结果，M1b-1；dw 里为 varchar）
     scope_paths: Optional[list[str]]            # 辖域原始 org_paths（resolve_scope 结果，M1b-1）
     last_injected_hash: Optional[str]           # 上一次注入结果的 sha1（inject_scope 幂等用，M1b-1）
