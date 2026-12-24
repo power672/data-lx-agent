@@ -18,6 +18,9 @@ function turnToMessage(turn: TurnDTO): Message {
       sql: turn.sql,
       result: turn.result,
       error: turn.error,
+      // 历史里取不到 clarify：后端 `_persist_turn` 只落 query/sql/result/error，
+      // `chat_turn` 表没有存反问文案的字段。所以刷新后这一轮只显示进度，没有提示条。
+      clarify: null,
       loading: false,
     },
   };

@@ -14,11 +14,46 @@ const INITIAL_STATE: QueryState = {
   sql: null,
   result: null,
   error: null,
+  clarify: null,
   loading: false,
 };
 
-// 纯函数：应用单个 SSE chunk 到 state（四字段互斥）
-function applyChunk(state: QueryState, data: SSEChunk): QueryState {
+/**
+ * 从一个 SSE 事件块里取出帧。
+ *
+ * 规则（sse-protocol/spec.md「前端解析契约」）：
+ * - 跳过不以 `data:` 开头的行 —— 心跳是 `: ping` 注释行，冒号开头，客户端必须忽略
+ * - `data:` 后面为空则跳过
+ * - JSON.parse 失败返回 null（忽略该块，不中断渲染）
+ * - 不做字段白名单：未登记字段照原样返回，由 applyChunk 兜底忽略
+ *   （spec.md:92「对未登记字段一律忽略，不得因未知字段报错或中断渲染」）
+ *
+ * 提成模块级导出函数的理由：「心跳被忽略」「未知字段被忽略」这两条契约
+ * 此前只能靠读代码确认，没有任何测试能直接观测。它是纯函数（字符串进、
+ * 值出，无 hook 无 IO），导出后可以裸测，不必 mock ReadableStream 造流。
+ */
+export function consumeBlock(block: string): SSEChunk | null {
+  for (const line of block.split('\n')) {
+    const t = line.trim();
+    if (!t.startsWith('data:')) continue;
+    const jsonStr = t.slice(5).trim();
+    if (!jsonStr) continue;
+    try {
+      return JSON.parse(jsonStr) as SSEChunk;
+    } catch {
+      /* 忽略解析失败的块 */
+    }
+  }
+  return null;
+}
+
+/**
+ * 纯函数：应用单个 SSE chunk 到 state（字段互斥）。
+ *
+ * 导出是为了测试：它吃 state + data、无 hook 无 IO，导出后一条断言就能测；
+ * 不导出则只能 renderHook + mock ReadableStream 造流，成本反而高得多。
+ */
+export function applyChunk(state: QueryState, data: SSEChunk): QueryState {
   if ('stage' in data) {
     const steps: StepItem[] = state.steps.map((s) => ({ ...s, status: 'success' }));
     steps.push({ text: data.stage, status: 'running' });
@@ -33,6 +68,18 @@ function applyChunk(state: QueryState, data: SSEChunk): QueryState {
     const steps: StepItem[] = state.steps.map((s) => ({ ...s, status: 'error' }));
     return { ...state, error: data.error, steps, loading: false };
   }
+  // clarify：反问不是错误。spec.md:62 要求「忽略该帧，退化为纯文本展示 error 或提示」——
+  // 「忽略」指不当作四字段渲染，「退化」指必须让用户看见，二者不能只做前半。
+  // 刻意不写 state.error：MessageList 会把 error 渲染成红框 +「错误：」前缀，
+  // 且上面的 error 分支会把所有 steps 涂成 'error'，等于把一个正常的反问
+  // 说成「整条链路失败」。它是终止帧之一（spec.md:117），故停 loading。
+  if ('clarify' in data) {
+    return { ...state, clarify: data.clarify, loading: false };
+  }
+  // scope_notice：spec.md:61「忽略该帧，不显示提示，不中断渲染」——
+  // 这里的忽略是基线**允许**的合法忽略（与 clarify 的「必须退化」不同）。
+  // 显式写出来而不是靠末尾兜底，是为了让「这两个扩展字段处置不同」在代码里可读。
+  if ('scope_notice' in data) return state;
   return state;
 }
 
@@ -58,19 +105,11 @@ export function useSSE() {
     let snapshot: QueryState = { ...INITIAL_STATE, loading: true };
     setCurrent(snapshot);
 
-    const consumeBlock = (block: string) => {
-      for (const line of block.split('\n')) {
-        const t = line.trim();
-        if (!t.startsWith('data:')) continue; // 忽略 : ping 心跳
-        const jsonStr = t.slice(5).trim();
-        if (!jsonStr) continue;
-        try {
-          snapshot = applyChunk(snapshot, JSON.parse(jsonStr) as SSEChunk);
-          setCurrent(snapshot);
-        } catch {
-          /* 忽略解析失败的块 */
-        }
-      }
+    const consume = (block: string) => {
+      const chunk = consumeBlock(block);
+      if (chunk === null) return;
+      snapshot = applyChunk(snapshot, chunk);
+      setCurrent(snapshot);
     };
 
     try {
@@ -100,10 +139,10 @@ export function useSSE() {
         const events = buffer.split('\n\n');
         buffer = events.pop() ?? '';
         for (const block of events) {
-          if (block.trim()) consumeBlock(block);
+          if (block.trim()) consume(block);
         }
       }
-      if (buffer.trim()) consumeBlock(buffer);
+      if (buffer.trim()) consume(buffer);
     } catch (e) {
       if ((e as Error).name === 'AbortError') {
         // 中止：不追加消息、不写 error，只重置 current
@@ -133,8 +172,17 @@ export function useSSE() {
     setCurrent(INITIAL_STATE);
   }, []);
 
-  // 新建会话：生成新 id，写回 localStorage，清空消息
+  // 新建会话：先生成新 id，再中止可能仍在进行中的请求
+  //
+  // 【为什么必须先 abort】newThread 会 setMessages([])，而在飞的 send
+  // 在流结束后执行 setMessages(prev => [...prev, 本轮])。
+  // 不 abort 的话，那次追加会落到**清空后的**列表上——
+  // 新会话里凭空冒出一条属于旧会话的回答（刷新即消失，但当时确实是错的）。
+  //
+  // 基线的原话是「切换会话前先 abort」，没写「新建」；但两者是同一条不变式
+  // （换会话 = 不能有旧请求在跑）的两个入口，属于实现加固，不涉及基线变更。
   const newThread = useCallback(() => {
+    abortControllerRef.current?.abort();
     const id = crypto.randomUUID();
     persistThreadId(id);
     threadIdRef.current = id;

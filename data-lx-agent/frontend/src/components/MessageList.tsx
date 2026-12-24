@@ -1,6 +1,6 @@
 // MessageList：多轮对话流（用户气泡 + AI 回复）
 
-import type { Message, QueryState, StepStatus } from '../types';
+import type { ClarifyPayload, Message, QueryState, StepStatus } from '../types';
 import { SqlBlock } from './SqlBlock';
 import { ChartPanel } from './ChartPanel';
 
@@ -9,6 +9,36 @@ const DOT_COLOR: Record<StepStatus, string> = {
   success: 'bg-green-500',
   error: 'bg-red-500',
 };
+
+/**
+ * 反问提示条（clarify 帧）。
+ *
+ * 刻意不是红框、不带「错误：」前缀：clarify 的语义是「需要你再说明一下」，
+ * 不是失败。后端两组文案本身就是完整问句，可直接展示：
+ *   「你的权限看不到「销售额、毛利」，要看销售额吗？」
+ *   「数据库里 2026-11 没有数据，当前有数据的时间范围是 …，请换一个范围内的对比时间。」
+ * 用 indigo（与用户气泡同色系）而不是 red，是让它在视觉上归到「助手在说话」一侧。
+ */
+function ClarifyNotice({ clarify }: { clarify: ClarifyPayload }) {
+  return (
+    <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-900">
+      <p>{clarify.message}</p>
+      {clarify.dropped.length > 0 && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <span className="text-xs text-indigo-500">已剔除的指标</span>
+          {clarify.dropped.map((d) => (
+            <span
+              key={d}
+              className="rounded-md bg-indigo-100 px-1.5 py-0.5 text-xs font-medium text-indigo-700"
+            >
+              {d}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function ProgressSteps({ state }: { state: QueryState }) {
   if (state.steps.length === 0) return null;
@@ -53,6 +83,7 @@ function AIReplay({ state }: { state: QueryState }) {
         </div>
       )}
       <ProgressSteps state={state} />
+      {state.clarify && <ClarifyNotice clarify={state.clarify} />}
       <SqlBlock sql={state.sql} />
       {state.result && <ChartPanel result={state.result} />}
     </div>
