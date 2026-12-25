@@ -719,6 +719,125 @@ def _count_probes() -> int:
     return len(re.findall(r"^def probe_", me.read_text(encoding="utf-8"), flags=re.MULTILINE))
 
 
+# ── 三态数字的多副本校验（探针⑥ 第 14 组）─────────────────────────────────
+#
+# 背景：`roadmap/11` 里三态数（39 / 22 / 8 / 69）写着 **3 处**，格式还不一样：
+#   :135  表格行，一行内 4 个数   `MAPPED **39** / ... / BROKEN 0，合计 69`
+#   :137  引用块第一行            `... MAPPED **39** /`
+#   :138  引用块第二行            `` `no_machine_check` **22** / UNMAPPED **8**，合计 **69** ``
+#
+# 原来的第 14 组是一条 (file, label, regex, expect) 元组，正则只匹配 :135 那种
+# 单行格式，**另两处不守**。于是只改 :137-138 时探针会说「一致」，而文档内部
+# 已经自相矛盾。
+#
+# 这不是「数字从哪来」的问题（那是派生，已由第 14 组算真值解决），是「同一份
+# 事实写了几份」的问题——与 2026-12-24 体检发现 72 处的病根同源：**副本越多，
+# 改漏一处越难发现，且漏改的那处反而更像权威**。
+#
+# 所以这里不追求「一条正则抓全部」，而是**逐行扫、两种格式分别试**，并把命中
+# 处数报出来：处数变化本身就是要看见的信息（删副本是好事，但不该静默）。
+
+_EXPECT_TRISTATE_COPIES = 3
+"""期望的副本处数。
+
+写在常量里而不是散在文案里：处数有意义（少了说明有人合并了副本，多了说明有人
+又抄了一份），但它**不是 FAIL 判据**——删副本是好事。处数变化只提示。
+"""
+
+# 格式 A：一行内 4 个数（表格行）
+_TRISTATE_ONE_LINE_RE = re.compile(
+    r"MAPPED \*\*(\d+)\*\* / `no_machine_check` \*\*(\d+)\*\* / "
+    r"UNMAPPED \*\*(\d+)\*\* / BROKEN \d+，合计 (\d+)"
+)
+
+# 格式 B：拆成两行（引用块）。第一行以 `MAPPED **N** /` 结尾，第二行以
+# `` `no_machine_check` **N** `` 开头。刻意不做「跨任意行」的宽松匹配：
+# 只允许**紧邻两行**，否则一份文档里隔了 50 行的两段数字会被拼成一处，
+# 掩盖真正的错误。
+_TRISTATE_L1_RE = re.compile(r"MAPPED \*\*(\d+)\*\*\s*/\s*$")
+_TRISTATE_L2_RE = re.compile(
+    r"^>?\s*`no_machine_check` \*\*(\d+)\*\* / UNMAPPED \*\*(\d+)\*\*，合计 \*\*(\d+)\*\*"
+)
+
+
+def _check_tristate_copies(
+    root: Path, n_mapped: int, n_nomachine: int, n_unmapped: int
+) -> tuple[list[str], int]:
+    """扫 `roadmap/11` 里所有三态副本，逐个比对；返回 (问题列表, 命中处数)。
+
+    为什么单独成函数而不是继续塞进 `checks` 那张表：
+    那张表的语义是「**恰好命中 1 处**」（`len(hits) != 1` 就 FAIL），而这里要的
+    恰恰是「命中 N 处、每处都对」。两种语义混在一起，改任何一边都会误伤另一边。
+
+    ── 计数口径：**按行**算一处，不按「逻辑副本」算 ──
+    三处副本有两种排版：
+      :135  一行装下 4 个数（`MAPPED **39** / … / BROKEN 0，合计 69`）
+      :137  只装 MAPPED 一个数（`MAPPED **39** /`）
+      :138  装其余三个数（`` `no_machine_check` **22** / UNMAPPED **8**，合计 **69** ``）
+    所以按行独立校验、按行计数：:135 一处验 4 个数，:137 一处验 1 个数，
+    :138 一处验 3 个数，合计 3 处。
+
+    这个口径不是随便定的，是被「报错要准」逼出来的：若把 :137+:138 合并成一处，
+    那么改错 :138 时报的行号只能是 :137（合并段起点），而改的明明是 :138 ——
+    用户拿到「:137 错了」还得自己去那一带找，等于把探针该干的活退回给人。
+
+    报错**带行号**：三处副本格式不同、行距不同，「哪一处错了」不写清楚就得靠
+    人再 grep 一遍，而这种重复劳动正是探针要消灭的。
+    """
+    rel = "openspec/roadmap/11-进度总览.md"
+    path = root.parent / rel
+    total = n_mapped + n_nomachine + n_unmapped
+
+    if not path.is_file():
+        return ([f"{rel} 三态副本：文件不存在，无法校验"], 0)
+
+    lines = path.read_text(encoding="utf-8").splitlines()
+    problems: list[str] = []
+    found = 0
+
+    def _verify(lineno: int, got: tuple, expect: tuple, form: str) -> None:
+        nonlocal found
+        found += 1
+        if got != expect:
+            problems.append(
+                f"{rel}:{lineno} 三态副本（{form}）期望 {list(expect)} "
+                f"实际 {list(got)}"
+            )
+
+    for idx, line in enumerate(lines):
+        lineno = idx + 1
+
+        one = _TRISTATE_ONE_LINE_RE.search(line)
+        if one:
+            _verify(lineno, tuple(_to_int(g) for g in one.groups()),
+                    (n_mapped, n_nomachine, n_unmapped, total), "整行 4 数")
+            continue
+
+        l1 = _TRISTATE_L1_RE.search(line)
+        if l1:
+            # 必须是「本行只有 MAPPED + 下一行接其余三数」这个组合，才认作
+            # 三态引用块。刻意不做「跨任意行」的宽松匹配：隔了几十行的两段
+            # 数字被拼成一处，会掩盖真正的错误。
+            nxt = lines[idx + 1] if idx + 1 < len(lines) else ''
+            if _TRISTATE_L2_RE.search(nxt):
+                _verify(lineno, (_to_int(l1.group(1)),), (n_mapped,), "引用块首行")
+                continue
+
+        l2 = _TRISTATE_L2_RE.search(line)
+        if l2:
+            _verify(lineno, tuple(_to_int(g) for g in l2.groups()),
+                    (n_nomachine, n_unmapped, total), "引用块续行")
+
+    if found == 0:
+        # 一处都没扫到：多半是句式被改得连正则都不认了。这与「只改了数字」
+        # 不同，必须 FAIL —— 否则整个校验静默失效，比不装还糟。
+        problems.append(
+            f"{rel} 三态副本：一处都没找到（两种格式均未命中，"
+            f"句式可能被改；期望 {_EXPECT_TRISTATE_COPIES} 处）"
+        )
+    return problems, found
+
+
 def _count_tests(root: Path) -> int:
     """跑 `pytest --collect-only -q` 取用例数（「N tests collected」那行）。
 
@@ -726,8 +845,12 @@ def _count_tests(root: Path) -> int:
     parametrize 会让一个函数展开成多条用例，数函数会少算。收集数是 pytest
     自己的口径，也是「单测 N 条」这句话唯一说得清的真值。
 
-    代价：约 2–3 秒（要 import 整个 app 包）。可接受——这个数字今年漂了
-    3 次（14→94→102），再让它免检才是真贵。
+    代价：约 2–3 秒（要 import 整个 app 包）。可接受——这个数字 2026 年内漂过
+    多次（14 → 94 → 102 → … → 253），再让它免检才是真贵。
+
+    ⚠️ 此处**不写死当前值**（那个 253 只是「漂到过这里」的记录，不是断言）。
+    当前值由本函数自己算，文档里的声明值由探针⑥ 第 6 组比对。
+    在注释里写死当前值，本身就是这轮在治的病：同一份事实写两遍，改一处漏一处。
 
     失败处理：返回 -1 而不是抛异常。拿不到真值时，调用方会把「注释里的数字
     ≠ -1」判成 FAIL，而不是静默通过——宁可报错也不假装一致。
@@ -779,11 +902,18 @@ def _to_int(token: str) -> int:
 
 def probe_doc_facts(
     root: Path | None = None, n_tests_override: int | None = None
-) -> tuple[bool, int, list[str]]:
+) -> tuple[bool, int, list[str], int]:
     """探针⑥：AGENTS.md / README.md 的关键数字是否与真值一致。
+
+    返回 `(ok, 校验组数, 问题列表, 三态副本处数)`。第 4 项单独返回而不是塞进
+    问题列表：处数变化**不是**失败（删副本是好事），但必须让人看见——
+    「只扫到 1 处」和「3 处全都一致」在「全部一致」这句话里长得一样，
+    而前者意味着另外两处已经被删或改得不认识了。
 
     每组数字的正则必须恰好命中 1 处：命中 0 处说明句式被改，
     命中多处说明重复表述，两者都按失败处理（无法判定该信哪个）。
+    例外是三态那组，它故意有 3 处副本，由 `_check_tristate_copies` 单独处理，
+    语义是「命中 N 处、每处都要对、报行号」。
 
     n_tests_override：仅供自检注入。自检在临时目录里造假仓库，那里没有可收集
     的测试用例，真跑 pytest 只会得到 0；故由夹具显式声明「单测条数」的真值，
@@ -844,22 +974,15 @@ def probe_doc_facts(
             r"知识库层 \| \d+ 表 / \d+ 字段 / (\d+) 指标（(\d+) 启用）",
             (n_metrics_all, n_metrics_on),
         ),
-        # ── 第 14 组：需求映射三态（40 / 21 / 8 / 69 一起比）──
-        # 由 spec_verifiers.yaml 与基线 Requirement 共同决定，手写必漂。
-        # 四个数写在同一行（roadmap/11:129），故一条正则取 4 个捕获组。
+        # ── 第 14 组：需求映射三态 ──
+        # ⚠️ 本组**不在**这张表里，由 `_check_tristate_copies` 单独处理。
+        # 原因：本表的语义是「恰好命中 1 处」（命中 0 或多处都算 FAIL），而三态
+        # 数在 roadmap/11 里有 3 处副本、格式还不统一，需要「命中 N 处、每处都对
+        # 也都要对，且报行号」。把两种语义塞进一张表，改哪边都会误伤另一边。
         #
-        # 本组的 expect 是**元组**，_to_int 不适用——故下面的比对分支按
-        # 「元素逐个比」处理，多捕获组与单捕获组共用同一段报错文案。
-        #
-        # 「合计」的期望值取前三项之和，而不是另算一个总数：69 是恒等式，
-        # 单独硬编码一个 69 只会多一处要跟着改的地方。
-        (
-            "openspec/roadmap/11-进度总览.md",
-            "需求映射三态",
-            r"MAPPED \*\*(\d+)\*\* / `no_machine_check` \*\*(\d+)\*\* / "
-            r"UNMAPPED \*\*(\d+)\*\* / BROKEN \d+，合计 (\d+)",
-            (n_mapped, n_nomachine, n_unmapped, n_mapped + n_nomachine + n_unmapped),
-        ),
+        # 历史：本组曾在这里登记过一条只匹配单行格式的正则（:135），另两处
+        # （:137-138 的引用块）不守 —— 只改引用块时探针会说「一致」。
+        # 详见 `_check_tristate_copies` 上方的注释。
     ]
 
     # ── 为什么这三类数字「故意不纳入」──
@@ -919,7 +1042,38 @@ def probe_doc_facts(
                 problems.append(
                     f"{rel_path} {label} 期望 {list(expects)} 实际 {list(actual_nums)}"
                 )
-    return (not problems), len(checks), problems
+    # 三态副本单独扫（语义是「命中 N 处、每处都对」，与上表的「恰好 1 处」不同）
+    tri_problems, n_tri = _check_tristate_copies(
+        root, n_mapped, n_nomachine, n_unmapped
+    )
+    problems.extend(tri_problems)
+
+    # 返回值第 2 项是「校验组数」，供终端文案用。三态副本也算一组：
+    # 它现在可能命中 3 处，但仍是**一类**校验（题目里叫「14 组」）。
+    return (not problems), len(checks) + 1, problems, n_tri
+
+
+def _tristate_copies_hint(n_found: int) -> str:
+    """处数与期望不符时的一句提示；相符返回空串。
+
+    为什么是「提示」而不是 FAIL：删掉一处副本是**好事**（同一份事实写 3 遍本身
+    就是病根）。但「只找到 1 处」和「3 处全都一致」在我终端那一行里长得一模一样，
+    而前者可能意味着另外两处被删了、或改得连正则都不认了 —— 不该静默。
+
+    文案照抄任务要求的形状：`由上轮的 3 处变为 2 处——若是有意合并，请同步…`。
+    """
+    if n_found == _EXPECT_TRISTATE_COPIES:
+        return ''
+    trend = '减少' if n_found < _EXPECT_TRISTATE_COPIES else '增加'
+    advice = (
+        '若是有意合并，请同步更新 `_EXPECT_TRISTATE_COPIES`'
+        if n_found < _EXPECT_TRISTATE_COPIES
+        else '多出来的那处是哪来的？同一份事实又多抄了一份'
+    )
+    return (
+        f"三态副本由期望的 {_EXPECT_TRISTATE_COPIES} 处{trend}为 {n_found} 处"
+        f"——{advice}"
+    )
 
 
 def _write(path: Path, content: str) -> None:
@@ -1186,14 +1340,25 @@ def run_self_test() -> int:
             #
             # 三态那行必须与正则严格同形（同一行、固定的 `**` 与「合计」），
             # 否则会走「命中 0 处」分支，自检报「合规样本没 PASS」时看不出原因。
+            #
+            # 三态副本：夹具刻意造满 3 处、两种格式各有一点，与真实文档同构
+            # （真实是 1 处格式 A + 1 处格式 B 跨两行 = 3 处副本）。若夹具只写
+            # 1 处，`_check_tristate_copies` 仍会 PASS（删副本不算错），那三条
+            # 副本断言就白写了。
+            _tri = _FIXTURE_N_MAPPED + _FIXTURE_N_NOMACHINE + _FIXTURE_N_UNMAPPED
             _write(
                 base / "openspec" / "roadmap" / "11-进度总览.md",
                 "见 `openspec/changes/archive/`，共 0 个。完整时间线见 `README.md` §二。\n"
                 f"| 知识库层 | 10 表 / 72 字段 / {_FIXTURE_N_METRICS} 指标"
                 f"（{_FIXTURE_N_METRICS_ON} 启用） | ✅ |\n"
+                # 格式 A：一行 4 个数
                 f"MAPPED **{_FIXTURE_N_MAPPED}** / `no_machine_check` "
                 f"**{_FIXTURE_N_NOMACHINE}** / UNMAPPED **{_FIXTURE_N_UNMAPPED}** / "
-                f"BROKEN 0，合计 {_FIXTURE_N_MAPPED + _FIXTURE_N_NOMACHINE + _FIXTURE_N_UNMAPPED}。\n",
+                f"BROKEN 0，合计 {_tri}。\n"
+                # 格式 B：跨两行的引用块
+                f"> 三态已完成：MAPPED **{_FIXTURE_N_MAPPED}** /\n"
+                f"> `no_machine_check` **{_FIXTURE_N_NOMACHINE}** / "
+                f"UNMAPPED **{_FIXTURE_N_UNMAPPED}**，合计 **{_tri}**。\n",
             )
             _write(
                 repo / "conf" / "meta_config_chain.yaml",
@@ -1221,6 +1386,92 @@ def run_self_test() -> int:
             bad_repo,
             n_tests_override=_FIXTURE_N_TESTS,
         )
+
+        # ---- ⑥-b 三态副本的三条断言 ----
+        # 单独断言而不是只靠上面的「合规=PASS 违规=FAIL」：那一条只证明
+        # **整体** PASS/FAIL，证明不了「改的是哪一处、报的是不是那一处」。
+        # 三处副本格式不同（一行 vs 跨两行），最可能的失效是「只守住了其中
+        # 一种格式」——这种失效在整体 PASS 里完全看不出来。
+        #
+        # 三条分别守：
+        #   (a) 3 处全对 → PASS 且报「3 处」
+        #   (b) 3 处里 1 处写错 → FAIL 且**报出那一处的行号**
+        #   (c) 只留 1 处 → PASS 但提示「1 处 ≠ 期望 3 处」（删副本不是错，但不该静默）
+        _tri_vals = (_FIXTURE_N_MAPPED, _FIXTURE_N_NOMACHINE, _FIXTURE_N_UNMAPPED)
+
+        def _mk_tri_tree(name: str, lines: list[str]) -> Path:
+            base = t / name
+            (base / "repo").mkdir(parents=True, exist_ok=True)
+            _write(
+                base / "openspec" / "roadmap" / "11-进度总览.md",
+                "\n".join(lines) + "\n",
+            )
+            return base / "repo"
+
+        def _fmt_a(m, n, u):
+            return (f"MAPPED **{m}** / `no_machine_check` **{n}** / "
+                    f"UNMAPPED **{u}** / BROKEN 0，合计 {m + n + u}。")
+
+        def _fmt_b_l1(m):
+            return f"> 三态已完成：MAPPED **{m}** /"
+
+        def _fmt_b_l2(n, u, total):
+            # ⚠️ 合计是**独立参数**，不写成 n+u：真实文档 :138 的合计 69 =
+            # 39+22+8（含首行的 MAPPED），而且反证实验里改 22→21 时合计 69
+            # **没动**——正是「分项错了、合计还是老数」这种真实错法。
+            # 夹具跟着写成独立参数，才测得到这一段。
+            return f"> `no_machine_check` **{n}** / UNMAPPED **{u}**，合计 **{total}**。"
+
+        def _run_tri(name: str, lines: list[str]):
+            """返回 (ok, problems, n_found)，绕过探针⑥ 的其他组。"""
+            root = _mk_tri_tree(name, lines)
+            probs, found = _check_tristate_copies(root, *_tri_vals)
+            return (not probs), probs, found
+
+        m0, n0, u0 = _tri_vals
+        t0 = m0 + n0 + u0
+        # (a) 3 处全对（1 处格式 A + 1 处格式 B 跨两行）
+        ok_a, probs_a, found_a = _run_tri(
+            "tri_ok", [_fmt_a(m0, n0, u0), _fmt_b_l1(m0), _fmt_b_l2(n0, u0, t0)]
+        )
+        if ok_a and found_a == 3:
+            results.append(("⑥ 三态副本 · 3 处全对", True, f"PASS，扫到 {found_a} 处"))
+        else:
+            results.append((
+                "⑥ 三态副本 · 3 处全对", False,
+                f"应 PASS 且扫到 3 处，实际 ok={ok_a} found={found_a} {probs_a}",
+            ))
+
+        # (b) 3 处里第 3 行（引用块续行 :138 那一处）写错 → 必须 FAIL 且报第 3 行
+        ok_b, probs_b, found_b = _run_tri(
+            "tri_bad", [_fmt_a(m0, n0, u0), _fmt_b_l1(m0), _fmt_b_l2(n0 + 1, u0, t0)]
+        )
+        bad_line_reported = any("11-进度总览.md:3 " in p for p in probs_b)
+        if (not ok_b) and bad_line_reported and found_b == 3:
+            results.append((
+                "⑥ 三态副本 · 1 处写错", True,
+                f"FAIL 且报对行号（:3），共 {len(probs_b)} 条问题",
+            ))
+        else:
+            results.append((
+                "⑥ 三态副本 · 1 处写错", False,
+                f"应 FAIL 且报 :3，实际 ok={ok_b} found={found_b} problems={probs_b}",
+            ))
+
+        # (c) 只留 1 处 → 仍 PASS，但处数要能被 `_tristate_copies_hint` 提示出来
+        ok_c, probs_c, found_c = _run_tri("tri_one", [_fmt_a(m0, n0, u0)])
+        hint_c = _tristate_copies_hint(found_c)
+        if ok_c and found_c == 1 and hint_c:
+            results.append((
+                "⑥ 三态副本 · 只留 1 处", True,
+                f"PASS（删副本不算错）但提示「{found_c} 处 ≠ 期望 "
+                f"{_EXPECT_TRISTATE_COPIES} 处」",
+            ))
+        else:
+            results.append((
+                "⑥ 三态副本 · 只留 1 处", False,
+                f"应 PASS 且给出处数提示，实际 ok={ok_c} found={found_c} hint={hint_c!r}",
+            ))
 
         # ---- ⑧ probe_doc_stale ----
         # 三条断言，缺一不可：
@@ -1405,17 +1656,22 @@ def main(argv: list[str] | None = None) -> int:
 
     # 探针⑥
     try:
-        ok, total, problems = probe_doc_facts(ROOT)
+        ok, total, problems, n_tri = probe_doc_facts(ROOT)
+        tri_tail = f"；三态副本 {n_tri} 处全部一致"
         if ok:
-            print(f"[6/8] 文档数字一致        ... OK（{total} 组数字与真值一致）")
+            print(f"[6/8] 文档数字一致        ... OK（{total} 组数字与真值一致{tri_tail}）")
         else:
             failed = True
             print("[6/8] 文档数字一致        ... FAIL")
             for item in problems:
                 print(f"       - {item}")
+            print(f"       （三态副本扫到 {n_tri} 处）")
         print(
             f"       （仅校验上述 {total} 组数字；文档的文字描述不在校验范围，仍靠人工）"
         )
+        hint = _tristate_copies_hint(n_tri)
+        if hint:
+            print(f"       ⚠️ {hint}")
     except Exception as e:  # noqa: BLE001
         failed = True
         print("[6/8] 文档数字一致        ... FAIL")

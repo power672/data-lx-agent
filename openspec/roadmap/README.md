@@ -63,7 +63,7 @@
 
 ---
 
-## 二、迭代时间线（64 个归档变更）
+## 二、迭代时间线（65 个归档变更）
 
 ### 阶段一：2026-12-05 · 初建期（16 个）
 
@@ -95,7 +95,7 @@
 `baseline-consistency`（eval 退出码、recall 异常隔离、5 条探针）、
 `openspec-compliance`（9 份基线改写为 Requirement/Scenario，`archive` 可用）
 
-### 阶段四：2026-12-11 ~ 12-25 · 工具治理与权限加固（40 个）
+### 阶段四：2026-12-11 ~ 12-25 · 工具治理与权限加固（41 个）
 
 把"靠人"的地方变成"靠机器"：
 
@@ -138,10 +138,11 @@
 `doc-contract-restore`（回滚 2 处「契约迁就实现」：恢复「应由元数据承载」+ 启用数改相对断言）、
 `doc-fence-order`（四道防线顺序改为实际且更安全的次序：辖域注入移到 EXPLAIN 校验之前）、
 `doc-drift-guard`（探针⑧ 过期断言黑名单 16 条 + 探针⑥ 扩至 14 组；零 delta，只改脚本与文档）、
-`l0map-value-check`（探针③ 校验 L0_MAP 的值：`test_xxx(N)` 与 `N 条护栏`；零 delta）
+`l0map-value-check`（探针③ 校验 L0_MAP 的值：`test_xxx(N)` 与 `N 条护栏`；零 delta）、
+`eval-fail-triage`（评测 FAIL 自动重跑归因 `--retry-fail`：只提供证据不改判定；零 delta）
 
-> **交叉校验**：16 + 4 + 4 + 40 = **64**，与 §二 标题的「64 个归档变更」
-> 及 `openspec/changes/archive/` 的实际目录数一致（2026-12-25 实查 = 64）。
+> **交叉校验**：16 + 4 + 4 + 41 = **65**，与 §二 标题的「65 个归档变更」
+> 及 `openspec/changes/archive/` 的实际目录数一致（2026-12-25 实查 = 65）。
 
 ---
 
