@@ -54,6 +54,11 @@ uv run --env-file .env python scripts/smoke_query.py "2026 年 11 月全国销�
 cd frontend; npm run build
 ```
 
+> **归档后必须重跑探针**：`openspec archive` 会让归档数 +1，
+> 而探针⑥ 会校验三处文档的「变更数」，二者不同步即 FAIL。
+> 2026-12-25 前已发生 5 次同类遗漏，全部因为「归档后直接提交、
+> 没重跑探针」。
+
 ### 运维脚本（统一入口）
 
 ```powershell
@@ -93,7 +98,7 @@ data-lx-agent/frontend/  React + Echarts
   单测不调模型，仅评测与冒烟受影响。
 - **规范**：9 份基线（Requirement/Scenario 结构），openspec validate --specs 9 passed
 - **探针**：scripts/check_contracts.py 八条
-- **已归档**：66 个变更，最近为 `tristate-all-copies`（三态数 3 处副本同时校验并报行号）、`eval-fail-triage`（评测 FAIL 自动重跑归因，不改判定）、`l0map-value-check`（探针③ 校验 L0_MAP 的值）
+- **已归档**：67 个变更，最近为 `session-write-contract`（写入契约落地 + 落库失败可见）、`tristate-all-copies`（三态数 3 处副本同时校验）、`eval-fail-triage`（评测 FAIL 自动重跑归因）
 - **进行中**：无
 - **下一步**：见 `openspec/roadmap/11-进度总览.md` 的「剩余工作总览」（唯一排期源）。
   当前下一项是第 9 项 `scope` 字段：做还是删（暂不处理，有重开条件）。
