@@ -133,7 +133,7 @@ propose（写变更）→ 人工 review → apply（实现 + 验收）→ verify
 
 ```bash
 cd data-lx-agent
-uv run python scripts/check_contracts.py            # 7 条契约探针
+uv run python scripts/check_contracts.py            # 8 条契约探针
 uv run python scripts/check_contracts.py --self-test # 探针自检（证明探针仍有效）
 uv run python -m pytest tests/ -q                    # 守卫单测
 ```

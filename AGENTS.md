@@ -41,8 +41,8 @@ propose（写变更）→ 人工 review → apply（逐任务实现 + 验收）�
 ```powershell
 cd data-lx-agent
 uv run python -m pytest tests/ -q                                       # 守卫单测（248 条）
-uv run python scripts/check_contracts.py                                # 契约探针（7 条）
-uv run python scripts/check_contracts.py --self-test                   # 探针自检（6 条 + 覆盖率）
+uv run python scripts/check_contracts.py                                # 契约探针（8 条）
+uv run python scripts/check_contracts.py --self-test                   # 探针自检（5 条 + 覆盖率）
 uv run python scripts/mint_token.py --persona region_east             # 签发开发 token
 uv run python app/scripts/check_graph_manifest.py                       # 节点契约一致
 uv run --env-file .env python scripts/llm_doctor.py                     # 确认当前模型端点
@@ -67,7 +67,7 @@ uv run python scripts/tools.py --help          # 列出全部子命令
 | `evidence` | 任务/需求证据校验 | `--change <id>` / `--specs` |
 | `doctor` | 模型端点诊断 | 无 |
 | `meta` | 元数据配置校验 | 无 |
-| `contracts` | 七条契约探针 | `--self-test` |
+| `contracts` | 八条契约探针 | `--self-test` |
 | `properties` | 权限性质测试（注入恒等 / 辖域封闭 / 敏感列） | `--self-test` / `--only` |
 | `token` | 签发开发用 JWT | `--persona <name>` |
 | `smoke` | 真实链路冒烟 | `<query> <thread_id>`；可选 `--token` |
@@ -92,7 +92,7 @@ data-lx-agent/frontend/  React + Echarts
   直连官方 DeepSeek（P50 ≈ 3.4s）可用 `--env-file .env.deepseek` 切换。
   单测不调模型，仅评测与冒烟受影响。
 - **规范**：9 份基线（Requirement/Scenario 结构），openspec validate --specs 9 passed
-- **探针**：scripts/check_contracts.py 七条
+- **探针**：scripts/check_contracts.py 八条
 - **已归档**：60 个变更，最近为 `doc-baseline-sync`（基线 10 处陈述对齐实现：7 份 delta + 1 处 Purpose 直改）、`frontend-sse-test`（前端 vitest + SSE 契约 4 条）、`needs-mapping-tristate`（需求映射三态化）
 - **进行中**：无
 - **下一步**：见 `openspec/roadmap/11-进度总览.md` 的「剩余工作总览」（唯一排期源）。

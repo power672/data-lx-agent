@@ -1,11 +1,13 @@
-"""只读契约探针：六条，一次跑完，任一失败 exit 1
+"""只读契约探针：八条，一次跑完，任一失败 exit 1
 
 1. gitignore 误伤：data-lx-agent/app 下的 .py 被 .gitignore 吃掉 → 代码不会进版本库
 2. 向量点数一致：Qdrant 集合点数 == meta 元数据行数
 3. L0 条款映射：每份基线的 [L0] 小节都要有登记在案的验证器
 4. tasks 完成度：在途变更的 tasks.md 须用复选框且全部勾选
 5. proposal 格式：在途变更的 proposal.md 须含 `## Why` 与 `## What Changes`
-6. 文档数字一致：AGENTS.md / README.md 的关键数字 == 代码与目录真值
+6. 文档数字一致：AGENTS.md / README.md 的关键数字 == 代码与目录真值（14 组）
+7. 证据校验：在途变更的任务证据是否属实；需求映射三态是否断裂
+8. 过期断言：文档里不得再出现「已知过期」的陈述原串（黑名单 16 条）
 
 只读：不写任何文件。
 运行：cd data-lx-agent && uv run python scripts/check_contracts.py
@@ -22,6 +24,7 @@ import unicodedata
 from pathlib import Path
 
 import requests
+import yaml
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -50,6 +53,269 @@ L0_MAP = {
     "retrieval-contract#变更规则": "变更提案 + 评审（L2）",
     "sse-protocol#终止帧不变式": "单测 test_silent_termination(3) + eval 全量",
 }
+
+# ── 探针⑧ 的已知过期串黑名单 ──────────────────────────────────────────────
+#
+# 为什么是「黑名单」而不是「通用规则」：2026-12-24 的文档体检发现 72 处过期，
+# 探针⑥ 的 12 组数字只覆盖了 5 处，其余 67 处（状态断言 17 / 数字 23 / 命令 7 /
+# 基线 10 / 其他 10）一处都没有被自动检查发现，其中 6 处「照做会坏」。
+# 但「扫状态词」这类通用规则被放弃了：判据本身写错的概率不比被检查内容低
+# （见 roadmap/15-AI协作失效模式.md「判据『应为 8 条』，数法本身错」），
+# 且误报比漏报更有害——一条天天喊狼来了的探针，两周内就会被 noqa 掉。
+#
+# 所以这里只登记「**已经真实错过、且已经修掉**」的原串，每条附两个理由。
+# 零误报是硬指标。加新条目必须同时回答：为什么过期、该写成什么。
+#
+# 每条：(过期串, 为什么过期, 该写成什么)
+DOC_STALE_BLACKLIST: list[tuple[str, str, str]] = [
+    # ── A1 · 照做会坏的命令 / 文件名（6 处里的 5 处）──
+    (
+        "build_meta_knowledge -c conf/meta_config.yaml",
+        "conf/meta_config.yaml 是旧超市模型配置，已作废；拿它重建知识库会"
+        "「成功地把旧知识库写回去」，不报错但结果全错",
+        "build_meta_knowledge -c conf/meta_config_chain.yaml",
+    ),
+    (
+        "eval/cases-chain.yaml",
+        "用例文件名一直是下划线 cases_chain.yaml，横线那个路径不存在，"
+        "照抄会直接 FileNotFoundError",
+        "eval/cases_chain.yaml",
+    ),
+    (
+        "质量回退（通过数 < 总数 − 1）",
+        "该容差已于 2026-12-16 删除。它允许 1 条失败，与「三轮 ≥2 通过」的契约相反，"
+        "会让真错误拿到绿灯（eval/run_eval.py 门禁段有注）",
+        "质量回退（任一非 known_fail 用例未过即触发，不打折）",
+    ),
+    # ── A3 · 过期数字（23 处里的 6 处，取最具辨识度的）──
+    (
+        "15 节点状态图",
+        "工作流已从 15 节点扩到 18 节点（add_node 计数），这是简历里的技术栈描述",
+        "LangGraph（18 节点状态图）",
+    ),
+    (
+        "**38 条**",
+        "评测基线已从 38 条扩到 42 条（查询链路 37 + 权限辖域 5，其中 C13 是 known_fail，"
+        "门禁分母 41）。38 条是 18 条 → 29 条 → 37 条 扩容后的中间态，早就过期",
+        "**42 条**",
+    ),
+    # ── A2 · 状态断言反转（17 处里的 3 处）──
+    #
+    # ⚠️ 这两条的选词是「撞出来的」，记在这里防止后人改回去：
+    #   初版写的是「⬜ 未开始」与「80 条场景集」，一跑就误报 6 处——
+    #   00:96 的「⬜ 未开始」是真的未开始（M1 网关不在六阶段内）；
+    #   「80 条场景集」在 03/04 是**设计口径**，README:44 甚至明写
+    #   「目标设计 80 条，实际 42 条」。黑名单只该收「现状断言」，不该收「设计目标」。
+    (
+        "待你确认范围后转交",
+        "M0-5 指标口径与知识库重建已实施并归档为 chain-knowledge-base，"
+        "「待你确认范围后转交」是开工前的话术，照它理解会以为这块还没动",
+        "已实施并归档为 chain-knowledge-base",
+    ),
+    (
+        "待实施（未开 change）",
+        "16 号流式终止/超时的三期工作已全部落地（endpoint-test / fix-silent-termination），"
+        "「未开 change」已不成立",
+        "✅ 已交付（endpoint-test / fix-silent-termination）",
+    ),
+    (
+        "没有任何自动检查",
+        "AGENTS.md / README.md / roadmap 的关键数字已由探针⑥ 守护（现 14 组），"
+        "「没有任何自动检查」是 2026-12-11 的事实，已不成立",
+        "关键数字已由探针⑥ 守护（14 组），文字描述仍靠人工",
+    ),
+    # ── 探针自身的条数（每次加探针都会漂，最该守）──
+    (
+        "六条探针",
+        "探针条数一路从 4 → 6 → 7 → 8，任何一次「六条」都是旧值。"
+        "这个数写错会让读者以为自检覆盖率也是旧的",
+        "八条探针（现行；check_contracts.py 的 docstring 与 --self-test 为准）",
+    ),
+    (
+        "无权限体系",
+        "权限四层（网关鉴权 / 行级辖域 / 列级裁剪 / 指标级）已全部落地并由 5 条越权用例"
+        "（C14–C18）守着。写「无权限体系」会让人以为要整个重做，"
+        "也抹掉了 60 个权限测试函数的工作",
+        "权限四层已落地（见 org-scope-auth 基线 + 越权用例 C14–C18）",
+    ),
+    # ── 基线陈述（B 批 10 处里的 3 处，均已通过 delta 修掉）──
+    (
+        "13 条护栏用例",
+        "基线 eval-contract 的 Purpose 原写 13 条，实际 42 条。"
+        "把条数写进契约本身是错的，已改为「以 eval/cases_chain.yaml 为唯一来源」",
+        "护栏用例集（由 eval/cases_chain.yaml 定义，当前 42 条）",
+    ),
+    (
+        "10 条越权用例",
+        "越权用例数随评测集演进（现 5 条 scope 类 + chain 里若干），"
+        "写死条数必然过期。已改为「逐条有用例覆盖，不写条数」",
+        "越权形态逐条有用例覆盖（不写条数）",
+    ),
+    (
+        "MemorySaver 持久化每轮 state",
+        "chat_history 的唯一来源是 MySQL chat 库的最近 5 轮；"
+        "MemorySaver 只是 LangGraph 进程内 checkpointer，不落库、重启即失",
+        "chat_history 唯一来源是 MySQL chat 库最近 5 轮（MemorySaver 仅进程内）",
+    ),
+    (
+        "dw 库 10 张链式表",
+        "dw 实际 14 张链式表，其中 10 张入元数据。写成「10 张链式表」"
+        "会让人以为建表脚本只建 10 张",
+        "dw 库 14 张链式表中的 10 张（fact_target / snapshot_inventory / "
+        "ads_store_week / dws_store_cate_day 不入元数据）",
+    ),
+    # ── 元数据与映射（本轮修过的两组真值）──
+    (
+        "24 个指标（20 个即时启用，4 个待库存数据）",
+        "2026-12-24 实查 meta_config_chain.yaml 为 17 启用 / 7 停用，"
+        "20/4 是库存数据未到位时的旧口径",
+        "24 个指标（17 启用 / 7 停用，以 meta_config_chain.yaml 的 enabled 为准）",
+    ),
+    (
+        "L0_MAP 已映射 10 条",
+        "L0_MAP 现有 11 条登记（探针③ 每轮实报），10 条是 2026-12-11 的旧值",
+        "L0_MAP 已映射 11 条",
+    ),
+]
+
+# 豁免标记：命中行**同一行**含任一标记即视为「这是历史叙述，不是现状断言」。
+#
+# ⚠️ 只看同一行，不跨行判断。跨行（比如往上下各看两行找「当时」）会让规则
+# 难以预测：同一句话因为上方多了一个空行就从 FAIL 变 PASS，没人能预期。
+# 同行的代价是豁免必须写在该行里，但这是可以教会的规则。
+#
+# 标记选词的理由：
+#   当时 / 历史 / 快照 / 曾 —— 明确的时间限定，作者已声明「这不是现状」
+#   已解除 / 不再 / 已作废  —— 明确的状态否定
+#   （2026-               —— 括号日期，本仓约定用来标注「某次实查/某时点」
+#   勿                    —— 警告读者不要照做（如「勿用于构建」）
+#   Exempt                —— 留给外部的显式逃生门
+DOC_STALE_EXEMPT_MARKS = (
+    "当时",
+    "历史",
+    "快照",
+    "已解除",
+    "不再",
+    "曾",
+    "（2026-",
+    "已作废",
+    "勿",
+    "Exempt",
+)
+
+# 探针⑧ 的扫描范围（相对 REPO）。刻意**不**递归 openspec/：
+#   openspec/changes/archive/** 是归档原文，改它等于篡改历史记录；
+#   openspec/specs/** 是基线，由探针⑦（spec_verifiers）另管，两套规则不要混。
+DOC_STALE_SCAN_FILES = ("AGENTS.md", "README.md", "openspec/project.md")
+DOC_STALE_SCAN_GLOB = ("openspec/roadmap/*.md",)
+
+
+def _count_enabled_metrics(root: Path) -> int:
+    """conf/meta_config_chain.yaml 里 metrics 中 enabled: true 的条数。
+
+    用 yaml 解析而不是 grep：`enabled: true` 在 tables 段不存在，
+    但靠文本计数一旦将来 tables 也长出 enabled 字段就会静默多算。
+    解析失败返回 -1（与 _count_tests 同约定：拿不到真值宁可报错）。
+    """
+    cfg = root / "conf" / "meta_config_chain.yaml"
+    try:
+        data = yaml.safe_load(cfg.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return -1
+    metrics = data.get("metrics") or []
+    return sum(1 for m in metrics if isinstance(m, dict) and m.get("enabled") is True)
+
+
+def _count_metric_totals(root: Path) -> int:
+    """conf/meta_config_chain.yaml 里 metrics 的总条数。"""
+    cfg = root / "conf" / "meta_config_chain.yaml"
+    try:
+        data = yaml.safe_load(cfg.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return -1
+    return len(data.get("metrics") or [])
+
+
+def _spec_tristate(root: Path) -> tuple[int, int, int, int] | None:
+    """复算需求映射三态，返回 (MAPPED, no_machine_check, UNMAPPED, 总数)。
+
+    为什么不直接 subprocess 调 `check_evidence.py --specs`：
+    实测要 **39 秒**——它对 14 条 `pytest_collects` 判据逐条起子进程收集用例。
+    把它塞进每轮都跑的探针⑥，等于让探针从 44 秒变成 80 秒，
+    而我们要的只是四个分类计数，不需要「判据当前是否成立」的那部分开销。
+
+    代价与边界（必须如实记在这里）：本函数**不执行**判据，只判「登记了什么类型」。
+    所以它数出的 MAPPED 包含「登记了判据但当前不成立」的条目——
+    那种情况属于 BROKEN，由探针⑦ 的 `--specs` 负责响亮 FAIL。
+    两者分工：⑦ 判「成立与否」（慢、全量），⑥ 判「计数是否与文档一致」（快、只看登记）。
+
+    与 check_evidence 的 `check` 字段口径保持一致：
+      · 无条 → UNMAPPED
+      · check 在 ("no_machine_check", "manual") → no_machine_check（显式无验证）
+      · 其余 → MAPPED
+    """
+    repo = root.parent
+    specs = repo / "openspec" / "specs"
+    verifiers = repo / "openspec" / "spec_verifiers.yaml"
+    try:
+        data = yaml.safe_load(verifiers.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return None
+    mappings = data.get("mappings")
+    if not isinstance(mappings, dict):
+        return None
+
+    reqs: list[str] = []
+    if not specs.is_dir():
+        return None
+    for spec_md in sorted(specs.glob("*/spec.md")):
+        cap = spec_md.parent.name
+        for line in spec_md.read_text(encoding="utf-8").splitlines():
+            m = re.match(r"^###\s+Requirement:\s*(.+?)\s*$", line)
+            if m:
+                reqs.append(f"{cap}#{m.group(1)}")
+
+    mapped = no_machine = unmapped = 0
+    for key in reqs:
+        check = mappings.get(key)
+        if not check:
+            unmapped += 1
+        elif isinstance(check, dict) and check.get("check") in ("no_machine_check", "manual"):
+            no_machine += 1
+        else:
+            mapped += 1
+    return mapped, no_machine, unmapped, len(reqs)
+
+
+def probe_doc_stale(root: Path | None = None) -> tuple[bool, int, list[str]]:
+    """探针⑧：文档里是否还残留「已知过期」的陈述原串。
+
+    设计取舍见 DOC_STALE_BLACKLIST 与 DOC_STALE_EXEMPT_MARKS 的注释。
+    一句话：**零误报优先**，只守已经真实咬过人的地方。
+
+    返回 (ok, 检查的文件数, problems)。
+    """
+    root = root if root is not None else ROOT
+    repo = root.parent
+    targets: list[Path] = [repo / rel for rel in DOC_STALE_SCAN_FILES]
+    for pattern in DOC_STALE_SCAN_GLOB:
+        targets.extend(sorted(repo.glob(pattern)))
+    targets = [p for p in targets if p.is_file()]
+
+    problems: list[str] = []
+    for path in targets:
+        rel = path.relative_to(repo).as_posix()
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if any(mark in line for mark in DOC_STALE_EXEMPT_MARKS):
+                continue  # 同行有豁免标记：这是历史叙述，不是现状断言
+            for stale, why, should_be in DOC_STALE_BLACKLIST:
+                if stale in line:
+                    problems.append(
+                        f"{rel}:{lineno} 命中过期陈述「{stale}」\n"
+                        f"         为什么过期：{why}\n"
+                        f"         该写成：{should_be}"
+                    )
+    return (not problems), len(targets), problems
 
 
 def _db_count(sql: str) -> int:
@@ -380,6 +646,12 @@ def probe_doc_facts(
     n_changes = len([p for p in archive.iterdir() if p.is_dir()])
     n_probes = _count_probes()
     n_tests = n_tests_override if n_tests_override is not None else _count_tests(root)
+    n_metrics_on = _count_enabled_metrics(root)
+    n_metrics_all = _count_metric_totals(root)
+    tristate = _spec_tristate(root)
+    n_mapped = tristate[0] if tristate else -1
+    n_nomachine = tristate[1] if tristate else -1
+    n_unmapped = tristate[2] if tristate else -1
 
     checks = [
         ("AGENTS.md", "节点数", r"(\d+) 个节点", n_nodes),
@@ -400,15 +672,70 @@ def probe_doc_facts(
         # 2026-12-14 归档 housekeeping 时它停在 32，两处都改了才对上。
         # 同一真值副本越多，越要一起纳入，否则改漏一处反而更难发现。
         ("openspec/roadmap/11-进度总览.md", "最近归档数", r"共 (\d+) 个。完整时间线见", n_changes),
+        # ── 第 13 组：指标数与启用数 ──
+        # 12-09 写「20 启用」，12-24 实查 17 启用；这个数在 roadmap/11、AGENTS.md、
+        # 08-设计 里各写一遍，改漏一处就自相矛盾。真值从 meta_config_chain.yaml
+        # 的 metrics[].enabled 解析（不用 grep：tables 段将来长出 enabled 会静默多算）。
+        #
+        # 锚点带上「知识库层」与「字段」：单写 `24 指标（N 启用）` 会同时命中
+        # :23 现状表与 :362 历史快照（后者写 20 启用，是 12-09 的真实状态，不许改）。
+        # 带上前缀就只剩 1 处，历史快照自然不受影响。
+        #
+        # ⚠️ 真值一律走捕获组比对，**不嵌进正则**。初版把总指标数写成
+        #    str(n_metrics_all) 拼进 pattern，夹具造 3 个指标时正则就变成
+        #    「3 指标（」，与文档里写死的 24 对不上 → 命中 0 处。
+        #    正则里出现真值，等于让「句式」随「数据」变，是自检抓出来的。
+        (
+            "openspec/roadmap/11-进度总览.md",
+            "指标数与启用数",
+            r"知识库层 \| \d+ 表 / \d+ 字段 / (\d+) 指标（(\d+) 启用）",
+            (n_metrics_all, n_metrics_on),
+        ),
+        # ── 第 14 组：需求映射三态（40 / 21 / 8 / 69 一起比）──
+        # 由 spec_verifiers.yaml 与基线 Requirement 共同决定，手写必漂。
+        # 四个数写在同一行（roadmap/11:129），故一条正则取 4 个捕获组。
+        #
+        # 本组的 expect 是**元组**，_to_int 不适用——故下面的比对分支按
+        # 「元素逐个比」处理，多捕获组与单捕获组共用同一段报错文案。
+        #
+        # 「合计」的期望值取前三项之和，而不是另算一个总数：69 是恒等式，
+        # 单独硬编码一个 69 只会多一处要跟着改的地方。
+        (
+            "openspec/roadmap/11-进度总览.md",
+            "需求映射三态",
+            r"MAPPED \*\*(\d+)\*\* / `no_machine_check` \*\*(\d+)\*\* / "
+            r"UNMAPPED \*\*(\d+)\*\* / BROKEN \d+，合计 (\d+)",
+            (n_mapped, n_nomachine, n_unmapped, n_mapped + n_nomachine + n_unmapped),
+        ),
     ]
+
+    # ── 为什么这三类数字「故意不纳入」──
+    # （写在这里而不是 proposal 里，因为下一任维护者只读代码）
+    #
+    # · 248 单测：已在上面第 6 组（AGENTS.md 的 `# 守卫单测（N 条）`）。
+    #   不重复登记——同一真值在同一张表里出现两次，两处口径一旦分叉，
+    #   探针自己就成了漂移源。
+    # · 41 条 gold_sql：它由「42 条 − 1 条 known_fail」推出，已被第 2 组
+    #   （护栏数 = _count_eval_cases）间接约束。写死 41 的话，下次加用例
+    #   要同时改文档与探针表两处，反而多一个漏改点。
+    # · 60 个权限测试函数：按文件名逐个统计，**新增一个测试文件就变**。
+    #   它是「当时有多厚」的度量，不是契约级不变量。体检那次修它用的是
+    #   「逐文件 7+6+14+3+21+3+2+4」手工核对——这种事适合一次性追溯，
+    #   不适合每轮跑。
+    #
+    # 判据：探针只守「错了会让人照做坏事」或「契约级不变量」的数字，
+    # 不守「越多越好」的度量。
 
     problems = []
     for rel_path, label, pattern, expect in checks:
-        if expect < 0:
+        # expect 既可以是单个 int，也可以是元组（多捕获组，如三态那 4 个数）
+        expects = expect if isinstance(expect, tuple) else (expect,)
+        if any(e < 0 for e in expects):
             # 真值取不到（pytest 收集失败/超时）。不静默放过：这正是
             # 「字段无人解析就会说谎」的场景，宁可报错也不假装一致。
             problems.append(
-                f"{rel_path} {label} 真值无法确定（pytest --collect-only 收集失败），"
+                f"{rel_path} {label} 真值无法确定（pytest --collect-only 或 "
+                f"meta_config_chain.yaml / spec_verifiers.yaml 解析失败），"
                 f"无法校验注释里的数字是否属实"
             )
             continue
@@ -420,9 +747,25 @@ def probe_doc_facts(
                 f"（句式被改或表述重复）"
             )
             continue
-        actual = _to_int(hits[0])
-        if actual != expect:
-            problems.append(f"{rel_path} {label} 期望 {expect} 实际 {actual}")
+        hit = hits[0]
+        actuals = hit if isinstance(hit, tuple) else (hit,)
+        # 捕获组个数与 expect 个数不一致 → 句式被改（例如某组被拆到另一行）
+        if len(actuals) != len(expects):
+            problems.append(
+                f"{rel_path} {label} 捕获组 {len(actuals)} 个，期望 {len(expects)} 个"
+                f"（句式被改）"
+            )
+            continue
+        actual_nums = tuple(_to_int(a) for a in actuals)
+        if actual_nums != expects:
+            if len(expects) == 1:
+                problems.append(
+                    f"{rel_path} {label} 期望 {expects[0]} 实际 {actual_nums[0]}"
+                )
+            else:
+                problems.append(
+                    f"{rel_path} {label} 期望 {list(expects)} 实际 {list(actual_nums)}"
+                )
     return (not problems), len(checks), problems
 
 
@@ -443,12 +786,26 @@ def _pad(s: str, width: int) -> str:
 
 
 # 自检实际覆盖的探针；新增 probe_xxx 却没写自检时，覆盖率检查会红
-SELFTEST_ANCHORS = ("probe_l0", "probe_tasks", "probe_proposal", "probe_doc_facts")
+SELFTEST_ANCHORS = (
+    "probe_l0",
+    "probe_tasks",
+    "probe_proposal",
+    "probe_doc_facts",
+    "probe_doc_stale",
+)
 
 # 自检夹具里「单测条数」的声明值。夹具在临时目录里伪造仓库，那里没有可收集的
 # 用例，真跑 pytest 只会得到 0；因此由夹具自己声明真值，经 n_tests_override
 # 注入。生产路径始终真跑 pytest --collect-only。
 _FIXTURE_N_TESTS = 2
+
+# ⑥ 新增两组（指标启用数 / 需求映射三态）的夹具真值。夹具现造这些数，
+# 不引用真实仓库的值——否则真仓库一变，自检就跟着漂。
+_FIXTURE_N_METRICS = 3
+_FIXTURE_N_METRICS_ON = 2
+_FIXTURE_N_MAPPED = 1
+_FIXTURE_N_NOMACHINE = 0
+_FIXTURE_N_UNMAPPED = 0
 
 # 依赖真实环境（git 状态、Qdrant、MySQL），无法用临时目录造假
 # probe_evidence：以 subprocess 跑 check_evidence.py，其路径解析锚定真实仓库根
@@ -581,7 +938,10 @@ def run_self_test() -> int:
             repo = base / "repo"
             _write(repo / "app" / "agent" / "graph.py", "a.add_node('x')\nb.add_node('y')\n")
             _write(repo / "eval" / "cases_chain.yaml", "- id: A\n- id: B\n- id: C\n")
-            _write(base / "openspec" / "specs" / "cap" / "spec.md", "### Requirement: x [L0]\n")
+            # ⚠️「### Requirement:」与标题之间只能有一个空格，且标题要与
+            # spec_verifiers.yaml 的键（cap#x）逐字一致。多写一个 `[L0]` 会让
+            # key 变成 `cap#x [L0]`、映射落空 → 三态算成 UNMAPPED，夹具就假失败。
+            _write(base / "openspec" / "specs" / "cap" / "spec.md", "### Requirement: x\n")
             (base / "openspec" / "changes" / "archive").mkdir(parents=True, exist_ok=True)
             _write(
                 base / "AGENTS.md",
@@ -597,9 +957,34 @@ def run_self_test() -> int:
                 "| 评测 | 3 条护栏 3/3 |\n",
             )
             # roadmap/11 的「最近归档」：夹具的 archive 目录是空的，真值 0。
+            # 另两组（指标启用数 / 需求映射三态）的真值也从夹具里现造，
+            # 避免夹具与生产真值耦合——夹具只证明「探针会算、也会比对」。
+            #
+            # 三态那行必须与正则严格同形（同一行、固定的 `**` 与「合计」），
+            # 否则会走「命中 0 处」分支，自检报「合规样本没 PASS」时看不出原因。
             _write(
                 base / "openspec" / "roadmap" / "11-进度总览.md",
-                "见 `openspec/changes/archive/`，共 0 个。完整时间线见 `README.md` §二。\n",
+                "见 `openspec/changes/archive/`，共 0 个。完整时间线见 `README.md` §二。\n"
+                f"| 知识库层 | 10 表 / 72 字段 / {_FIXTURE_N_METRICS} 指标"
+                f"（{_FIXTURE_N_METRICS_ON} 启用） | ✅ |\n"
+                f"MAPPED **{_FIXTURE_N_MAPPED}** / `no_machine_check` "
+                f"**{_FIXTURE_N_NOMACHINE}** / UNMAPPED **{_FIXTURE_N_UNMAPPED}** / "
+                f"BROKEN 0，合计 {_FIXTURE_N_MAPPED + _FIXTURE_N_NOMACHINE + _FIXTURE_N_UNMAPPED}。\n",
+            )
+            _write(
+                repo / "conf" / "meta_config_chain.yaml",
+                "tables:\n  - name: t1\nmetrics:\n"
+                + "".join(
+                    f"  - name: m{i}\n"
+                    f"    enabled: {'true' if i < _FIXTURE_N_METRICS_ON else 'false'}\n"
+                    for i in range(_FIXTURE_N_METRICS)
+                ),
+            )
+            # spec_verifiers.yaml 只给夹具里那 1 条 Requirement（`cap#x`）登记判据，
+            # 故真值恒为 MAPPED 1 / no_machine 0 / UNMAPPED 0，与上面那行文档一致。
+            _write(
+                base / "openspec" / "spec_verifiers.yaml",
+                "mappings:\n  cap#x:\n    check: file_contains\n",
             )
             return repo
 
@@ -612,6 +997,72 @@ def run_self_test() -> int:
             bad_repo,
             n_tests_override=_FIXTURE_N_TESTS,
         )
+
+        # ---- ⑧ probe_doc_stale ----
+        # 三条断言，缺一不可：
+        #   (a) 写完过期串 → 必须 FAIL
+        #   (b) 同一行加「当时」→ 必须豁免（PASS）
+        #   (c) 过期串在 openspec/specs/ 或 archive/ 下 → 不在扫描范围，PASS
+        #
+        # (b) 是这套设计最容易被改坏的地方：一旦有人把「同行豁免」改成
+        #     「跨行上下文判断」，(b) 仍会 PASS，但规则变得不可预测。
+        #     故 (b) 的夹具刻意写**单行**——上下文里没有任何标记，只有这一行有。
+        #
+        # (c) 守的是排除范围：基线由探针⑦ 管，归档是历史原文，两者都不该被本探针判 FAIL。
+        def _mk_stale_tree(name: str, line: str) -> Path:
+            base = t / name
+            _write(base / "AGENTS.md", f"# 文档\n{line}\n")
+            (base / "repo").mkdir(parents=True, exist_ok=True)
+            return base / "repo"
+
+        stale_ok = _mk_stale_tree("stale_ok", "这里一切正常，没有任何过期陈述。")
+        stale_bad = _mk_stale_tree(
+            "stale_bad", "当前文档写：eval/cases-chain.yaml 是要跑的文件。"
+        )
+        _check("⑧ 过期断言", probe_doc_stale, stale_ok, stale_bad)
+
+        # (b) 同行豁免
+        exempt_repo = _mk_stale_tree(
+            "stale_exempt",
+            "2026-12-11 当时写的是 eval/cases-chain.yaml，后来改了名。",
+        )
+        try:
+            ok_e, _, _ = probe_doc_stale(exempt_repo)
+            results.append(
+                (
+                    "⑧ 同行豁免",
+                    ok_e,
+                    "同行有「当时」→ 豁免" if ok_e else "同行有「当时」却仍 FAIL（豁免失效）",
+                )
+            )
+        except Exception as e:  # noqa: BLE001
+            results.append(("⑧ 同行豁免", False, f"抛异常：{type(e).__name__}: {e}"))
+
+        # (c) 排除范围（specs/ 与 archive/ 不该被扫）
+        excl = t / "stale_excluded"
+        _write(
+            excl / "openspec" / "specs" / "cap" / "spec.md",
+            "### Requirement: x\neval/cases-chain.yaml\n",
+        )
+        _write(
+            excl / "openspec" / "changes" / "archive" / "old" / "proposal.md",
+            "eval/cases-chain.yaml\n",
+        )
+        _write(excl / "AGENTS.md", "# 干净\n")
+        (excl / "repo").mkdir(parents=True, exist_ok=True)
+        try:
+            ok_x, n_x, _ = probe_doc_stale(excl / "repo")
+            results.append(
+                (
+                    "⑧ 排除范围",
+                    ok_x and n_x == 1,
+                    f"扫 {n_x} 个文件（应 1）；specs/ 与 archive/ 未扫"
+                    if ok_x and n_x == 1
+                    else f"预期只扫 1 个文件且 PASS，实际 ok={ok_x} files={n_x}",
+                )
+            )
+        except Exception as e:  # noqa: BLE001
+            results.append(("⑧ 排除范围", False, f"抛异常：{type(e).__name__}: {e}"))
 
     failed = False
     for name, ok, detail in results:
@@ -637,7 +1088,7 @@ def run_self_test() -> int:
 def main(argv: list[str] | None = None) -> int:
     # argv 由 tools.py 透传；直接运行脚本时回落到 sys.argv[1:]
     parser = argparse.ArgumentParser(
-        description="契约探针（七条）+ 自检",
+        description="契约探针（八条）+ 自检",
         epilog="示例：check_contracts.py --self-test",
     )
     parser.add_argument(
@@ -656,45 +1107,45 @@ def main(argv: list[str] | None = None) -> int:
     try:
         ok, ignored = probe_gitignore()
         if ok:
-            print("[1/7] gitignore 误伤      ... OK")
+            print("[1/8] gitignore 误伤      ... OK")
         else:
             failed = True
-            print("[1/7] gitignore 误伤      ... FAIL")
+            print("[1/8] gitignore 误伤      ... FAIL")
             for item in ignored:
                 print(f"       - {item}")
     except Exception as e:  # noqa: BLE001
         failed = True
-        print("[1/7] gitignore 误伤      ... FAIL")
+        print("[1/8] gitignore 误伤      ... FAIL")
         print(f"       - 异常：{type(e).__name__}: {e}")
 
     # 探针②
     try:
         ok, detail, problems = probe_points()
         if ok:
-            print(f"[2/7] 向量点数一致        ... OK（{detail}）")
+            print(f"[2/8] 向量点数一致        ... OK（{detail}）")
         else:
             failed = True
-            print("[2/7] 向量点数一致        ... FAIL")
+            print("[2/8] 向量点数一致        ... FAIL")
             for item in problems:
                 print(f"       - {item}")
     except Exception as e:  # noqa: BLE001
         failed = True
-        print("[2/7] 向量点数一致        ... FAIL")
+        print("[2/8] 向量点数一致        ... FAIL")
         print(f"       - 异常：{type(e).__name__}: {e}")
 
     # 探针③
     try:
         ok, total, unregistered = probe_l0(ROOT)
         if ok:
-            print(f"[3/7] L0 条款映射         ... OK（{total} 条已登记）")
+            print(f"[3/8] L0 条款映射         ... OK（{total} 条已登记）")
         else:
             failed = True
-            print("[3/7] L0 条款映射         ... FAIL")
+            print("[3/8] L0 条款映射         ... FAIL")
             for item in unregistered:
                 print(f"       - {item}")
     except Exception as e:  # noqa: BLE001
         failed = True
-        print("[3/7] L0 条款映射         ... FAIL")
+        print("[3/8] L0 条款映射         ... FAIL")
         print(f"       - 异常：{type(e).__name__}: {e}")
 
     # 探针④
@@ -702,40 +1153,40 @@ def main(argv: list[str] | None = None) -> int:
         ok, total, problems, delegated = probe_tasks(ROOT)
         if ok:
             extra = f"{delegated} 个由 ⑦ 接管" if delegated else "均已完成"
-            print(f"[4/7] tasks 完成度        ... OK（{total} 个在途变更，{extra}）")
+            print(f"[4/8] tasks 完成度        ... OK（{total} 个在途变更，{extra}）")
         else:
             failed = True
-            print("[4/7] tasks 完成度        ... FAIL")
+            print("[4/8] tasks 完成度        ... FAIL")
             for item in problems:
                 print(f"       - {item}")
     except Exception as e:  # noqa: BLE001
         failed = True
-        print("[4/7] tasks 完成度        ... FAIL")
+        print("[4/8] tasks 完成度        ... FAIL")
         print(f"       - 异常：{type(e).__name__}: {e}")
 
     # 探针⑤
     try:
         ok, total, problems = probe_proposal(ROOT)
         if ok:
-            print(f"[5/7] proposal 格式       ... OK（{total} 个在途变更均合规）")
+            print(f"[5/8] proposal 格式       ... OK（{total} 个在途变更均合规）")
         else:
             failed = True
-            print("[5/7] proposal 格式       ... FAIL")
+            print("[5/8] proposal 格式       ... FAIL")
             for item in problems:
                 print(f"       - {item}")
     except Exception as e:  # noqa: BLE001
         failed = True
-        print("[5/7] proposal 格式       ... FAIL")
+        print("[5/8] proposal 格式       ... FAIL")
         print(f"       - 异常：{type(e).__name__}: {e}")
 
     # 探针⑥
     try:
         ok, total, problems = probe_doc_facts(ROOT)
         if ok:
-            print(f"[6/7] 文档数字一致        ... OK（{total} 组数字与真值一致）")
+            print(f"[6/8] 文档数字一致        ... OK（{total} 组数字与真值一致）")
         else:
             failed = True
-            print("[6/7] 文档数字一致        ... FAIL")
+            print("[6/8] 文档数字一致        ... FAIL")
             for item in problems:
                 print(f"       - {item}")
         print(
@@ -743,23 +1194,44 @@ def main(argv: list[str] | None = None) -> int:
         )
     except Exception as e:  # noqa: BLE001
         failed = True
-        print("[6/7] 文档数字一致        ... FAIL")
+        print("[6/8] 文档数字一致        ... FAIL")
         print(f"       - 异常：{type(e).__name__}: {e}")
 
     # 探针⑦
     try:
         ok, total, problems = probe_evidence(ROOT)
         if ok:
-            print(f"[7/7] 证据校验            ... OK（{total} 个作用域通过）")
+            print(f"[7/8] 证据校验            ... OK（{total} 个作用域通过）")
         else:
             failed = True
-            print("[7/7] 证据校验            ... FAIL")
+            print("[7/8] 证据校验            ... FAIL")
             for item in problems:
                 print(f"       - {item}")
         print("       （LIE/STALE/BROKEN → FAIL；UNMAPPED 不致命，是真欠账，见 roadmap/11）")
     except Exception as e:  # noqa: BLE001
         failed = True
-        print("[7/7] 证据校验            ... FAIL")
+        print("[7/8] 证据校验            ... FAIL")
+        print(f"       - 异常：{type(e).__name__}: {e}")
+
+    # 探针⑧
+    try:
+        ok, n_files, problems = probe_doc_stale(ROOT)
+        if ok:
+            print(
+                f"[8/8] 过期断言            ... OK（{n_files} 个文件，"
+                f"{len(DOC_STALE_BLACKLIST)} 条黑名单无一命中）"
+            )
+        else:
+            failed = True
+            print("[8/8] 过期断言            ... FAIL")
+            for item in problems:
+                print(f"       - {item}")
+        print(
+            "       （只守已知过错的原串；命中行含「当时/历史/快照/曾/（2026-」等标记即豁免，不跨行）"
+        )
+    except Exception as e:  # noqa: BLE001
+        failed = True
+        print("[8/8] 过期断言            ... FAIL")
         print(f"       - 异常：{type(e).__name__}: {e}")
 
     print(f"[check_contracts] {'FAIL' if failed else 'PASS'}")
