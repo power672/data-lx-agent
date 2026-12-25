@@ -209,11 +209,17 @@ mappings:
       「谓词存在」与「谓词注入位置对」，这不是两条独立证据。
 
   "org-scope-auth#列级：投影裁剪 [L1]":
-    check: pytest_collects
-    path: data-lx-agent/tests/test_scope_columns.py
+    check: no_machine_check
+    reason: >-
+      21 条测试（test_scope_columns.py）验证的是「代码常量 COLUMN_SENSITIVITY」
+      这条路径的行为，那一半成立；但本要求写的是「配置驱动、加列不改代码」，
+      这一半尚未实现，无法机械验证。等 P2 迁移到 meta.column_info.sensitivity
+      完成后可改回 pytest_collects。
+    owner: 权限与审计负责人
     note: >-
-      21 条用例，覆盖未登记列转 public / 空集合默认拒绝 / franchisee 裁 cost 留
-      public / 别名仍被血缘抓住 / scope_notice 帧序。本项目最厚的单测。
+      2026-12-25 由 pytest_collects 改判。原判据测的是常量路径，
+      而契约要求的是元数据驱动（doc-contract-restore 恢复了「应由元数据承载」）。
+      改动前 MAPPED 里这一条是假绿灯——契约说配置驱动、测试测常量，两边对不上。
 
   "org-scope-auth#指标级：不可见即不召回 [L1]":
     check: pytest_collects
