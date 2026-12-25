@@ -19,6 +19,7 @@ import argparse
 import asyncio
 import json
 import math
+import re
 import time
 from collections import Counter
 from datetime import date, datetime
@@ -677,9 +678,116 @@ async def _run_case(session, context, case, principals, round_idx=0):
                 actual=actual, elapsed=elapsed)
 
 
-# 用例字段 → (conf/anomaly.yaml 里的阈值名, 阈值里的取值键, 人类可读的名字)。
-# 一张表管住「哪些字段需要与配置比对」，加新阈值时只在这里加一行，
-# 不要在每个校验函数里各写一遍 if。
+# ── 失败归因（--retry-fail）────────────────────────────────────────────────
+#
+# 目的：评测 FAIL 时，人手要判断三种情况，但目前只有日志可看：
+#   A. 真回归 —— 代码/口径改错了，每次都会错
+#   B. LLM 写法随机 —— 同一问句两次生成不同 SQL，一次对一次错
+#   C. 环境/数据抖动 —— 连接失败、数据被改动
+#
+# **原则：只提供证据，不改变判定。** 重跑结果只写进 JSON 与终端，
+# 绝不动 passed 计数与 exit code。掩盖真错的代价远大于多跑一次。
+#
+# 已发生 4 次需要人工判断的场合（C44 的 CAST 截断、C31 选错表、
+# C35 兜零回归、C06 把「店不存在」兜成 0），判定依据都是「人看日志」。
+#
+# 三分类的理由：
+#   sql_same 且 result_same  → same         两次跑出同一条 SQL、同一个结果，
+#                                           稳定地错 → 最可能是 A 真回归
+#   sql_same 且 !result_same → env          同 SQL 不同结果，代码没变而数据变了
+#                                           → 最可能是 C 环境/数据抖动
+#   !sql_same                → llm_variance 连 SQL 都不一样 → 最可能是 B LLM 随机
+#
+# ⚠️ 这只是**倾向**，不是结论。反例都是现成的：非确定性 SQL（如 `ORDER BY rand()`
+# 或含 `LIMIT` 的未排序查询）会给出同一结果但不同 SQL 文本；连接失败时两次
+# sql 都是 None 会被判成 same。所以文案一律用「疑似」。
+
+
+def _normalize_sql(sql) -> str:
+    """SQL 比对前的归一化：去首尾空白，并把连续空白压成单空格。
+
+    只做空白归一，**不做大小写折叠、不做等价重写**——两次生成的 SQL 若只差
+    大小写或注释，那仍然是「LLM 写了两遍不一样的」，属于要看见的差异。
+    """
+    if sql is None:
+        return ''
+    return re.sub(r'\s+', ' ', str(sql)).strip()
+
+
+def _triage_verdict(sql_a, actual_a, sql_b, actual_b) -> dict:
+    """比较两次执行的 SQL 与结果，给出倾向判定。纯函数，便于单测。
+
+    返回 dict(sql_same, result_same, verdict, reason)。
+    result_same 用 `_judge_result_set` 比**两次自身**（不比 gold）：
+    这里要回答的是「同样的输入两次跑出的一样吗」，与「答对没有」无关。
+
+    ⚠️ `_judge_result_set(expected, actual)` 的两个参数形态不同：
+    expected 要求 `list[tuple]`（按下标取列），actual 是 `list[dict]`（按插入序取
+    values）。这里两次都是模型输出（dict 行），所以把第一次转成 tuple 序列充当
+    expected。转置后「数值列」由第一次的实际类型推断——两次都是同一张表的同一批
+    列，用哪次推断都一样；差异只体现在值上，那正是要看的。
+    """
+    sql_same = _normalize_sql(sql_a) == _normalize_sql(sql_b)
+
+    if not actual_a and not actual_b:
+        # 两次都没拿到结果集（都是 None 或空）：**不能**判成 same。
+        # 「稳定地错」的前提是错得有内容可看；两次都空说明两次都在
+        # 图/执行层就断了，最可能是环境（连接、超时），也可能是代码每次都崩。
+        # 判 env 更能提示人先看日志；判 same 会把人往「口径改错」引偏。
+        # 因此 result_same 取 False（「没有可比的结果」不等于「结果一样」），
+        # 让它落到下面的 env 分支。
+        result_same, why = False, '两次都没有结果集，没有可比对象'
+    elif not actual_a or not actual_b:
+        # 一次有结果一次没有：这不是「结果不同」那种可比情形，也不是同一条路径，
+        # 判为不同更能提示人去看（如一次超时返回空）。
+        result_same, why = False, f'一次有结果一次为空（{len(actual_a or [])} vs {len(actual_b or [])} 行）'
+    else:
+        rows_a = [tuple(r.values()) if isinstance(r, dict) else tuple(r) for r in actual_a]
+        rows_b = [dict(enumerate(r)) if not isinstance(r, dict) else r for r in actual_b]
+        result_same, why = _judge_result_set(rows_a, rows_b)
+    result_same = bool(result_same)
+
+    if not sql_same:
+        verdict = 'llm_variance'
+        reason = 'SQL 不同'
+    elif result_same:
+        verdict = 'same'
+        reason = 'SQL 与结果都相同'
+    else:
+        verdict = 'env'
+        reason = f'SQL 相同但结果不同（{why}）'
+
+    return dict(sql_same=sql_same, result_same=result_same,
+                verdict=verdict, reason=reason)
+
+
+_VERDICT_HINTS = {
+    'same': '疑似 A 真回归（重跑稳定地错，先怀疑代码/口径）',
+    'env': '疑似 C 环境/数据抖动（同 SQL 不同结果）',
+    'llm_variance': '疑似 B LLM 随机（两次 SQL 不同）',
+}
+
+# `llm_variance` 其实混着两种病，区分它们不需要额外跑一次，只看第一次的 detail：
+#   C43 型：多输出一列 → 纯写法抖动，重跑换写法就对。
+#   C30 型：某写法 109s 超时、换写法 18s 通过 → SQL 文本不同，但后果是**性能差一个
+#           量级**，指向「同一语义的两种写法，有一种会超时」这个真问题。
+# 后者若被当成「随机、重跑就好」，就会一直躺在噪声里没人查。
+_EXEC_ERROR_MARKS = ('执行错误', 'Query execution was interrupted',
+                     'maximum statement execution time exceeded')
+
+
+def _triage_line(triage: dict) -> str:
+    """终端里那一行（`↳ 重跑判定：…`）的文案。"""
+    hint = _VERDICT_HINTS.get(triage['verdict'], '')
+    slow = ''
+    if triage.get('exec_error'):
+        # 只加提示，不改 verdict —— 归因仍是 llm_variance，因为两次 SQL 确实不同。
+        slow = '  ⚠️ 第一次是执行错误/超时：这种「写法抖动」的代价是性能，别当纯噪声'
+    return (f"↳ 重跑判定：{triage['verdict']}（{triage['reason']}；{hint}）"
+            f"  ⚠️ 仅作提示，本用例仍计 FAIL{slow}")
+
+
+
 #
 # 为什么 min_group_size 也要校验：
 # 它**同样是** gold_sql 里写死的常量（`WHERE 组内店数 >= 5`），也同样可配置。
@@ -796,8 +904,13 @@ def _load_cases(only=None, limit=None, cases_path=None):
     return cases
 
 
-async def run_once(context, dw_session, cases, principals, round_idx):
-    """跑一遍全部用例，返回 records（一轮）。"""
+async def run_once(context, dw_session, cases, principals, round_idx, retry_fail=0):
+    """跑一遍全部用例，返回 records（一轮）。
+
+    retry_fail > 0 时，**仅当某用例 FAIL**，重跑它 retry_fail 次，
+    把两次的 SQL / 结果比对结果写进 record 的 `triage` 字段。
+    ⚠️ `passed` 一律取**第一次**的结果——重跑只产证据，不改判定。
+    """
     records = []
     for case in cases:
         try:
@@ -812,7 +925,33 @@ async def run_once(context, dw_session, cases, principals, round_idx):
         mark = 'PASS' if rec['passed'] else 'FAIL'
         print(f"  [{mark}] {rec['id']} {rec['question']} "
               f"(r{round_idx}, {rec['elapsed']}s) {rec['detail']}")
+
+        # 失败归因：只在 FAIL 时重跑。默认 retry_fail=0 —— 不改变现有行为。
+        # 为什么默认关：全量 18 条约 15 分钟，若多条 FAIL，开到 1 最坏翻倍到 30 分钟。
+        if not rec['passed'] and retry_fail > 0:
+            for attempt in range(1, retry_fail + 1):
+                try:
+                    again = await _run_case(dw_session, context, case, principals,
+                                            round_idx)
+                except Exception as e:  # 重跑异常不应影响主流程
+                    print(f"  ↳ 重跑 #{attempt} 异常：{e}（判定证据不足）")
+                    continue
+                triage = _triage_verdict(rec.get('sql'), rec.get('actual'),
+                                        again.get('sql'), again.get('actual'))
+                triage['attempt'] = attempt
+                triage['retry_passed'] = bool(again.get('passed'))
+                triage['retry_detail'] = again.get('detail')
+                triage['retry_sql'] = again.get('sql')
+                # 第一次是执行错误/超时？这是「写法抖动但代价是性能」的信号，
+                # 单独标出来，免得与「多输出一列」那种纯抖动混为一谈。
+                detail0 = str(rec.get('detail') or '')
+                triage['exec_error'] = any(m in detail0 for m in _EXEC_ERROR_MARKS)
+                rec.setdefault('triage', triage)
+                print('  ' + _triage_line(triage))
+                # 取第一次重跑作代表：多轮重跑时后续结果只追加，不覆盖结论。
+                break
     return records
+
 
 
 def _aggregate(all_rounds, cases):
@@ -856,10 +995,15 @@ def _aggregate(all_rounds, cases):
             round_marks=marks,
             round_details=[r['detail'] for r in recs],
         ))
+        # 失败归因：多轮时取**第一个**带 triage 的轮次作代表——它有那次
+        # 失败的第一手比对。单轮时就是 picked 自己。没有则不留该键（默认关时无此字段）。
+        triage = next((r['triage'] for r in recs if r.get('triage')), None)
+        if triage is not None:
+            merged[-1]['triage'] = triage
     return merged
 
 
-async def run_eval(only=None, limit=None, cases_path=None, runs=1):
+async def run_eval(only=None, limit=None, cases_path=None, runs=1, retry_fail=0):
     cases = _load_cases(only=only, limit=limit, cases_path=cases_path)
     principals = _load_principals()
 
@@ -890,7 +1034,8 @@ async def run_eval(only=None, limit=None, cases_path=None, runs=1):
             for r in range(runs):
                 if runs > 1:
                     print(f'\n--- 第 {r + 1}/{runs} 轮 ---')
-                recs = await run_once(context, dw_session, cases, principals, r)
+                recs = await run_once(context, dw_session, cases, principals, r,
+                                      retry_fail=retry_fail)
                 all_rounds.append({rec['id']: rec for rec in recs})
     finally:
         await meta_mysql_client_manager.close()
@@ -962,6 +1107,13 @@ def _print_report(records):
             print(f"     期望 {r['expected']}  实际 {r['actual']}  {r['detail']}")
             if r.get('sql'):
                 print(f"     SQL: {str(r['sql'])[:200]}")
+            if r.get('triage'):
+                print('     ' + _triage_line(r['triage']))
+                if r['triage'].get('retry_passed'):
+                    # 重跑通过是**最有价值**的一条证据：它几乎坐实「LLM 随机」。
+                    # 但仍然不改判定——单次通过不能证明这条用例已修好。
+                    print('       ⚠️ 重跑那次 PASS 了，说明本用例不稳定；'
+                          '判定仍按第一次的 FAIL 计')
             if runs > 1:
                 print(f"     各轮: {r.get('round_marks')}")
 
@@ -1018,11 +1170,20 @@ def main():
     parser.add_argument('--runs', type=int, default=1,
                         help='连跑 N 轮，判定为「N 轮中 ≥ ceil(N/2) 轮通过」。'
                              'N=2 起可分辨 flaky（默认 1）')
+    parser.add_argument('--retry-fail', type=int, default=0, dest='retry_fail',
+                        metavar='N',
+                        help='FAIL 的用例自动重跑 N 次，记录两次的 SQL 与结果是 '
+                             '否相同，给出「疑似 A 真回归 / B LLM 随机 / C 环境抖动」'
+                             '的倾向。**不改变判定**：重跑只提供证据，passed 计数与 '
+                             'exit code 与不加本参数时完全一致，FAIL 仍是 FAIL、'
+                             '绝不因为重跑通过而改判 PASS。默认 0（不重跑）——'
+                             '开启会让全量评测时长最坏翻倍。')
     args = parser.parse_args()
 
     runs = max(1, args.runs)
     records = asyncio.run(run_eval(only=args.only, limit=args.limit,
-                                   cases_path=args.file, runs=runs))
+                                   cases_path=args.file, runs=runs,
+                                   retry_fail=max(0, args.retry_fail)))
     _print_report(records)
 
     # 到期复核：必须在 subset 的 sys.exit(0) 之前，

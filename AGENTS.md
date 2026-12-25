@@ -40,7 +40,7 @@ propose（写变更）→ 人工 review → apply（逐任务实现 + 验收）�
 ## 验证命令
 ```powershell
 cd data-lx-agent
-uv run python -m pytest tests/ -q                                       # 守卫单测（248 条）
+uv run python -m pytest tests/ -q                                       # 守卫单测（253 条）
 uv run python scripts/check_contracts.py                                # 契约探针（8 条）
 uv run python scripts/check_contracts.py --self-test                   # 探针自检（5 条 + 覆盖率）
 uv run python scripts/mint_token.py --persona region_east             # 签发开发 token
@@ -93,7 +93,7 @@ data-lx-agent/frontend/  React + Echarts
   单测不调模型，仅评测与冒烟受影响。
 - **规范**：9 份基线（Requirement/Scenario 结构），openspec validate --specs 9 passed
 - **探针**：scripts/check_contracts.py 八条
-- **已归档**：63 个变更，最近为 `doc-drift-guard`（探针⑧ 过期断言黑名单 + 探针⑥ 扩至 14 组，零 delta）、`doc-fence-order`（四道防线顺序改为实际且更安全的次序）、`doc-contract-restore`（回滚 2 处「契约迁就实现」）
+- **已归档**：64 个变更，最近为 `l0map-value-check`（探针③ 校验 L0_MAP 的值：`test_xxx(N)` 与 `N 条护栏`；零 delta）、`doc-fence-order`（四道防线顺序改为实际且更安全的次序）、`doc-drift-guard`（探针⑧ 过期断言黑名单 + 探针⑥ 扩至 14 组）
 - **进行中**：无
 - **下一步**：见 `openspec/roadmap/11-进度总览.md` 的「剩余工作总览」（唯一排期源）。
   当前下一项是第 9 项 `scope` 字段：做还是删（暂不处理，有重开条件）。
