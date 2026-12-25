@@ -130,10 +130,16 @@ class ChatRepository:
         sql: Optional[str],
         result: Optional[list],
         error: Optional[str],
+        clarify_json: Optional[str] = None,
     ) -> ChatTurn:
         """追加一轮，turn_no 自动递增；同时刷新 conversation.updated_at。
 
         result 为结果数组（list[dict]），内部序列化为 JSON 存入 result_json。
+
+        clarify_json（session-write-contract ③）：已是序列化好的
+        `{"message":..., "dropped":[...]}` 字符串，**不在本层再拼一次**——
+        载荷形状由 `_persist_turn` 与 `_clarify_payload` 共同保证，
+        仓储只负责存字符串。默认 None 表示这一轮没有反问。
         """
         max_turn = (
             await self.session.execute(
@@ -150,6 +156,7 @@ class ChatRepository:
             sql_text=sql,
             result_json=json.dumps(result, ensure_ascii=False, default=str) if result is not None else None,
             error_text=error,
+            clarify_json=clarify_json,
         )
         self.session.add(turn)
 

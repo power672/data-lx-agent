@@ -49,7 +49,7 @@ from app.repositories.mysql.meta.meta_mysql_repository import MetaMysqlRepositor
 from app.repositories.qdrant.column_qdrant_repository import ColumnQdrantRepository
 from app.repositories.qdrant.metric_qdrant_repository import MetricQdrantRepository
 from app.repositories.mysql.chat.chat_repository import MISSING
-from app.services.query_service import QueryService
+from app.services.query_service import QueryService, get_persist_failures
 
 CASES_PATH = Path(__file__).resolve().parent / 'cases_chain.yaml'
 PRINCIPALS_PATH = Path(__file__).resolve().parent / 'principals.yaml'
@@ -462,7 +462,11 @@ class _EvalChatRepository:
     async def get_or_create_conversation(self, *_args, **_kwargs):
         return None
 
-    async def add_turn(self, *args):
+    async def add_turn(self, *args, **kwargs):
+        # **kwargs 不能省：`_persist_turn` 用 `clarify_json=` 关键字传参
+        # （session-write-contract ③）。只收 *args 会抛 TypeError，
+        # 而那个异常会在 _persist_turn 里被吞成一行 warning——
+        # 评测照跑、结果照出，但"落库 no-op"这件事变成了"落库报错"。
         self.turns.append(args)
 
 
@@ -1123,6 +1127,21 @@ def _print_report(records):
         p90 = times[min(int(len(times) * 0.9), len(times) - 1)]
         print(f'\n耗时: P50 {p50:.1f}s / P90 {p90:.1f}s')
 
+    # 会话落库失败次数（T2b）。
+    #
+    # 契约说「写库失败不影响 SSE」，所以这里**不改任何判定**：不 FAIL、不改
+    # exit code、不计入上面那个准确率。但也不能一言不发——2026-12-25 那次
+    # 落库一次都没成功，摘要照样 40/41，全靠人翻日志才发现。
+    #
+    # 只在 N > 0 时打印：0 次失败是常态，每次都印一行「0 次失败」是噪音，
+    # 久了就没人看这一行，真出问题时也就没人注意。**沉默即正常**。
+    persist_failures = get_persist_failures()
+    if persist_failures:
+        print(
+            f'\n会话落库    {persist_failures} 次失败'
+            f'（写库失败不影响 SSE，但 N>0 说明这一轮的会话是空的）'
+        )
+
     out = {
         'run_at': datetime.now().isoformat(),
         'runs': runs,
@@ -1133,6 +1152,10 @@ def _print_report(records):
         'known_fail_total': len(known),
         'known_fail_passed': sum(1 for r in known if r['passed']),
         'by_category': {c: [p, t] for c, (p, t) in cats.items()},
+        # 落库失败次数（T2b）：进 JSON 是为了事后核查——终端摘要会滚走，
+        # 而「这次评测的会话是不是全空」是值得回看的事实。
+        # 它不参与任何判定，只记事实。
+        'persist_failures': persist_failures,
         'cases': records,
     }
     out_path = RESULTS_DIR / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"

@@ -66,5 +66,10 @@ export interface TurnDTO {
   sql: string | null;
   result: Record<string, unknown>[] | null;
   error: string | null;
+  /**
+   * 反问轮的提问载荷（session-write-contract ③）。
+   * null = 非反问轮，或迁移前写入的历史行（后端不回填）。
+   */
+  clarify: ClarifyPayload | null;
   created_at: string;
 }

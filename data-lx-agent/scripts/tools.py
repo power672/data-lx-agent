@@ -39,6 +39,11 @@ if str(SCRIPTS_DIR) not in sys.path:
 SUBCOMMANDS: dict[str, tuple[str, str, bool]] = {
     "claim": ("claim_conversations", "认领会话归属（单条 / 批量）", False),
     "migrate": ("migrate_add_owner", "表结构迁移：加 owner_id 等列 / 回退", False),
+    "migrate-clarify": (
+        "migrate_add_clarify",
+        "表结构迁移：chat_turn 加 clarify_json / 回退",
+        False,
+    ),
     "evidence": ("check_evidence", "任务与需求证据校验", False),
     "doctor": ("llm_doctor", "模型端点诊断（不打印 key）", False),
     "meta": ("check_meta_yaml", "元数据 YAML 配置校验", True),

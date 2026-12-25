@@ -18,9 +18,10 @@ function turnToMessage(turn: TurnDTO): Message {
       sql: turn.sql,
       result: turn.result,
       error: turn.error,
-      // 历史里取不到 clarify：后端 `_persist_turn` 只落 query/sql/result/error，
-      // `chat_turn` 表没有存反问文案的字段。所以刷新后这一轮只显示进度，没有提示条。
-      clarify: null,
+      // clarify（session-write-contract ③）：后端已把反问载荷落进
+      // `chat_turn.clarify_json`，刷新后原样还原提示条。
+      // 迁移前的历史行该列为 NULL → clarify 为 null，这一轮仍只显示进度条。
+      clarify: turn.clarify ?? null,
       loading: false,
     },
   };

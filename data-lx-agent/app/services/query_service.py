@@ -45,6 +45,47 @@ TIMEOUT_MESSAGE = "查询超时（超过 180 秒），请缩小问题范围后�
 # 多轮对话记忆：仅保留最近 N 轮，控制 prompt 长度
 _MAX_HISTORY = 5
 
+# ── 落库失败计数（T2b）─────────────────────────────────────────────────────
+# 为什么需要它：写入契约要求「写库失败只记日志，不影响 SSE」，这条契约是对的
+# ——落库失败不该打断用户已看到的答案。但它有个副作用：**失败只留在日志里**。
+# 2026-12-25 就真出过一次：`add_turn` 加了 `clarify_json=` 之后若干假件签名没
+# 跟上，落库每次都抛 TypeError，被吞成一行 WARNING，而评测 40/41、单测全绿，
+# 「落库」一次都没成功。⑦ 守卫只防得住「签名漂移」这一类；DB 不可用、表结构
+# 漂移、列名改动仍会静默。
+#
+# 所以加一个进程内计数，让「这一轮会话是空的」这件事有个可被读走的数字。
+# 它**不改变任何判定**：不做 FAIL、不抛异常、不改门禁。只是把原来只存在于
+# 日志里的事实搬到评测摘要里，让它必须被看见。
+#
+# 为什么是模块级 int 而不是实例属性：QueryService 每个请求新建一个实例
+# （见 dependencies.py 的 yield 依赖），实例属性会随请求消失，汇总无从谈起。
+# 进程级计数正好对应「一个进程跑一轮评测/一次服务」这个口径。
+# 并发下 `+= 1` 不是原子操作，可能丢计数——接受：这个数字用于「是否有问题」
+# 的判断（0 vs 非 0），不用于精确计费；真要精确该上 metrics 而不是 int。
+_PERSIST_FAILURES = 0
+
+
+def get_persist_failures() -> int:
+    """读本轮进程内的落库失败次数（只读）。
+
+    供 `eval/run_eval.py` 的摘要与测试使用。用函数暴露而不是让调用方直接
+    读模块变量：模块变量一旦被外部改写，这个数就不再代表事实。
+    """
+    return _PERSIST_FAILURES
+
+
+def reset_persist_failures() -> None:
+    """清零计数。给测试与「同一进程里连跑多轮评测」用。"""
+    global _PERSIST_FAILURES
+    _PERSIST_FAILURES = 0
+
+
+def _count_persist_failure() -> int:
+    """落库失败 +1，返回累加后的值（仅供日志与测试断言）。"""
+    global _PERSIST_FAILURES
+    _PERSIST_FAILURES += 1
+    return _PERSIST_FAILURES
+
 
 def _sse_data(obj) -> str:
     """序列化 SSE 数据行（约束 P1：ensure_ascii=False 保留中文，default=str 兜底）。"""
@@ -58,6 +99,7 @@ def _resolve_outcome(
     clarify: str | None,
     error_text: str | None,
     timed_out: bool = False,
+    disconnected: bool = False,
 ) -> str:
     """把一次请求的最终形态映射成有限枚举（审计用）。
 
@@ -66,14 +108,26 @@ def _resolve_outcome(
     §一「审计说假话」那条。
 
     枚举（判定顺序即优先级）：
-    - rejected  被拒绝（鉴权/辖域/写意图）。保留该值——它与 rejected_reason
-                配对，换成 error 会丢掉"为什么拒"的类别
-    - timeout   总超时
-    - error     产出了 error（含校验重试耗尽）
-    - clarify   产出了 clarify（反问），不出数也不算错
-    - ok        产出了 result
-    - empty     既无 result 也无 clarify 也无 error —— **不该发生，出现即为 bug**，
-                说明还有一条静默路径没堵住（roadmap/16 §一列了三条）
+    - rejected     被拒绝（鉴权/辖域/写意图）。保留该值——它与 rejected_reason
+                   配对，换成 error 会丢掉"为什么拒"的类别
+    - timeout      总超时
+    - error        产出了 error（含校验重试耗尽）
+    - clarify      产出了 clarify（反问），不出数也不算错
+    - ok           产出了 result
+    - disconnected 客户端断开且**没有**任何结论（无 result/clarify/error）——
+                   第 7 种，session-write-contract 新增
+    - empty        既无 result 也无 clarify 也无 error —— **不该发生，出现即为 bug**，
+                   说明还有一条静默路径没堵住（roadmap/16 §一列了三条）
+
+    ⚠️ 为什么 disconnected 排在 ok/clarify 之后而不是排最前：
+    **断开时如果已经有结论，那一轮的结局就是那个结论**。用户在出数之后关掉
+    页面，这一轮仍然「答完了」，记成 disconnected 会把一次成功查询误标成中断。
+    disconnected 专指「跑到一半、什么都没有就断了」这一种。
+
+    ⚠️ 与 timeout 的分工：timeout 是**服务端**到点（180s），有 error 帧，
+    该轮要落 chat_turn（error_text 有值）；disconnected 是**客户端**走了，
+    服务端没机会说话。两者在 except 分支里靠异常类型区分（见 query()），
+    不靠 timed_out 标志——timed_out 只由服务端计时器置位。
     """
     if fatal:
         return "rejected"
@@ -85,6 +139,10 @@ def _resolve_outcome(
         return "clarify"
     if result_rows is not None:
         return "ok"
+    if disconnected:
+        # 只有「什么都没产出」时才归到 disconnected：
+        # 有结论的轮次已经在上面返回了它们的真实结局。
+        return "disconnected"
     return "empty"
 
 
@@ -115,6 +173,38 @@ def _clarify_payload(values: dict | None, error_text: str | None = None):
             "dropped": values.get("dropped_metrics") or [],
         }
     }
+
+
+def _should_persist_turn(*, sql, error, clarify, disconnected: bool) -> bool:
+    """这一轮该不该写进 `chat_turn`（session-write-contract 一）。
+
+    基线写入契约（`conversation-storage/spec.md`）：
+    「客户端断开且既无 sql 也无 error 时不写」。
+    原实现无条件写，于是跑一半就断开的轮次会留下 query + 三个 NULL 的空记录。
+
+    抽成独立纯函数的理由有两个，都不是"为了好看"：
+    1. 它是本变更唯一一条**行为条件**，必须能被单独观测——埋在 async 生成器
+       里只能靠跑完整个图来验证，而跑完整个图恰恰拿不到"断开"这个场景。
+    2. 反证（tests/test_session_write.py ⑥）要能精确地把「不写」这一条去掉，
+       让测试变红。函数在手，去掉判断就是改一行 return True；
+       逻辑内联时，"去掉条件"意味着删掉一个 if 块，容易连别的行为一起改掉，
+       红是红了，但红的原因说不清。
+
+    ⚠️ **不写 chat_turn ≠ 不审计**：本函数只管会话表。断开的轮次仍由
+    `_audit_turn` 记 `outcome="disconnected"` + `rejected_reason="client_disconnect"`。
+    会话表不写是因为「没有内容可记」，审计不能少是因为「发生了一次访问」。
+
+    判定口径（满足任一即写）：
+      · sql      —— 出过 SQL，这一轮有可回放的内容
+      · error    —— 出过 error 帧（fatal_error 也会进 error，故覆盖 rejected）
+      · clarify  —— 反问也是一种结论，是这一轮的答复
+    `outcome == rejected` 不再单独判断：它有 fatal_error，必然落进 error 一支。
+    同一个判断只留一个来源，免得口径分叉。
+    """
+    has_outcome = bool(sql) or bool(error) or bool(clarify)
+    if disconnected and not has_outcome:
+        return False
+    return True
 
 
 def _build_state(
@@ -260,6 +350,56 @@ class QueryService:
                 elif "error" in chunk:
                     error_text = chunk["error"]
                 yield _sse_data(chunk)
+        except (GeneratorExit, asyncio.CancelledError):
+            # ── 客户端断开 / 任务被取消 ────────────────────────────────────
+            # 为什么必须单独一支：`GeneratorExit` 继承 `BaseException`，
+            # **`except Exception` 抓不到**（实测见
+            # openspec/changes/session-write-contract/proposal.md）。
+            # 于是断开时 `except Exception` 与 `else` 都不进，直接落到 finally——
+            # 既不落 chat_turn，也不写审计行。这就是「客户端断连不落库不审计」。
+            #
+            # 判定「客户端断开」的依据（实测三类异常，详见 proposal）：
+            #   · GeneratorExit        —— 流被 aclose()：客户端断开，ASGI 取消响应
+            #   · CancelledError       —— 任务被 cancel：同上，或被外层取消
+            #   · 二者都带 __context__ 里的原始信号，都是 BaseException 的子类
+            # **不能用 `stream.closed` 判定**：graph.astream() 返回的是纯
+            # `builtins.async_generator`，没有 `.closed` 属性（实测
+            # `hasattr(stream, 'closed')` 为 False）。归档里记的
+            # `stream.closed=False` 不能直接照用。
+            #
+            # 服务端超时走的是**另一条路径**（`timed_out` 置位 + break），
+            # 不抛异常、不会到这里——所以两者不会混淆。
+            #
+            # ⚠️ 这里**必须** re-raise：吞掉 GeneratorExit 会让 `aclose()` 报
+            # `RuntimeError: async generator ignored GeneratorExit`（实测）。
+            #
+            # 唯一的边界重叠：超时已置位，但客户端恰好在「yield 超时 error 帧」
+            # 那一刻断开。此时 error_text 还没赋上值，而这一轮的事实是
+            # 「服务端到点了」而不是「客户端提前走了」。按 timeout 记账并补上
+            # error_text，否则 chat_turn 会缺这一轮的错误原因、审计也会把
+            # 一次超时误标成中断。
+            if timed_out and error_text is None:
+                error_text = TIMEOUT_MESSAGE
+            disconnected = not timed_out
+            try:
+                # 断开时也把三层收尾做全：底层流要关（否则连接不释放）、
+                # 会话要有记录、审计要有一行。
+                # 用 shield：CancelledError 场景下本协程已被取消，
+                # 不加 shield 的 await 会在第一个挂起点立刻再抛 CancelledError，
+                # 这些收尾就一行都执行不到（实测）。
+                await asyncio.shield(self._cleanup_on_disconnect(
+                    stream, thread_id, query, sql_text, result_rows,
+                    error_text, identity, config, started_at, timed_out,
+                    disconnected,
+                ))
+            except (asyncio.CancelledError, GeneratorExit):
+                # 清理期间再次被取消：不能让它盖掉原始异常，也不能吞掉原始
+                # 异常的类型——直接放过，由下面的 raise 重抛原始异常。
+                pass
+            except Exception as e:  # noqa: BLE001
+                # 清理自身失败绝不能把断开的正常路径变成崩溃
+                logger.warning("断开清理失败（已忽略）：{}", e)
+            raise
         except Exception as e:
             # 异常兜底（约束 P1/P2）：捕获一切异常，返回 error，绝不抛 500 断开连接
             logger.error("智能体查询异常：{}", str(e))
@@ -309,9 +449,19 @@ class QueryService:
                 yield _sse_data({"error": error_text})
 
             # 流关闭后落库（约束 S2）
+            # clarify 一并落库（session-write-contract ③）：反问是这一轮的结论，
+            # 不落的话刷新后只剩进度条。载荷取自同一个 clarify_frame，不再从
+            # values 二次拼装——两处拼装迟早会长成两种形状。
+            clarify_msg = None
+            clarify_dropped = None
+            if clarify_frame is not None:
+                clarify_msg = clarify_frame["clarify"]["message"]
+                clarify_dropped = clarify_frame["clarify"]["dropped"]
             try:
                 await self._persist_turn(
-                    thread_id, query, sql_text, result_rows, error_text, identity
+                    thread_id, query, sql_text, result_rows, error_text, identity,
+                    clarify=clarify_msg,
+                    dropped=clarify_dropped,
                 )
             finally:
                 # 审计放在落库之后：此时新会话已存在，thread_owner 可解析。
@@ -326,6 +476,74 @@ class QueryService:
                     timed_out=timed_out,
                 )
 
+    async def _cleanup_on_disconnect(
+        self,
+        stream,
+        thread_id,
+        query,
+        sql_text,
+        result_rows,
+        error_text,
+        identity,
+        config,
+        started_at,
+        timed_out,
+        disconnected=True,
+    ) -> None:
+        """断流（客户端断开或超时取消）后的收尾：关流 → 落库（有条件）→ 审计（无条件）。
+
+        抽成独立方法的理由：这段逻辑要在 `GeneratorExit` / `CancelledError`
+        的 except 分支里跑，而那里**不能 yield**（生成器已在关闭中，再 yield
+        会触发 `RuntimeError: async generator ignored GeneratorExit`）。
+        把它做成普通协程，就能被 `asyncio.shield` 保护，也才好写单测。
+
+        `disconnected=False` 只出现在「超时已置位、又在 yield 那一刻被断开」
+        的边界上：那一轮的事实是服务端到点，审计记 timeout 才准确。
+
+        三件事的顺序不能换：
+        1. 先 `stream.aclose()` —— 底层图还在跑的话，先把它的生成器关掉，
+           否则真实环境下连接不会立刻释放（12-24 探针已记：代码只 cancel 了
+           `__anext__` 的 future，没关 stream 本身）。
+        2. 再落库 —— `_persist_turn` 自己判断这一轮该不该写（有 sql/error/
+           clarify 就写，什么都没有就不写）。**断开不等于不写**：在出数之后
+           断开，这一轮是有效的。
+        3. 最后审计 —— 无条件写一行。`disconnected=True` 时 outcome 记
+           `disconnected`、reason 记 `client_disconnect`。会话表可以不写，
+           审计不能少。
+        """
+        # 1. 关底层流。aclose 对已关闭的生成器是幂等的，重复调无害。
+        try:
+            await stream.aclose()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("断开时关闭底层流失败（已忽略）：{}", e)
+
+        # 2. 落库（条件在 _persist_turn 内部）
+        try:
+            await self._persist_turn(
+                thread_id, query, sql_text, result_rows, error_text, identity,
+                disconnected=disconnected,
+            )
+        except Exception as e:  # noqa: BLE001
+            # _persist_turn 自身已 try/except，这里只兜"连它自己都崩了"的极端情况
+            logger.warning("断开时落库失败（已忽略）：{}", e)
+
+        # 3. 审计（无条件）。标注 client_disconnect，与 timeout 区分开：
+        #    timeout 是服务端到点（有 error 帧、会写 chat_turn），
+        #    client_disconnect 是客户端走了（服务端没机会说话）。
+        try:
+            await self._audit_turn(
+                config,
+                identity,
+                started_at,
+                error_text,
+                thread_id,
+                result_rows=result_rows,
+                timed_out=timed_out,
+                disconnected=disconnected,
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.warning("断开时审计失败（已忽略）：{}", e)
+
     async def _audit_turn(
         self,
         config,
@@ -335,6 +553,7 @@ class QueryService:
         thread_id=None,
         result_rows=None,
         timed_out=False,
+        disconnected=False,
     ) -> None:
         """按最终 state 记一条审计（M1b-1，tasks 4.1 / M1b-3，tasks 6.2）。
 
@@ -369,6 +588,7 @@ class QueryService:
             clarify=values.get("clarify"),
             error_text=error_text,
             timed_out=timed_out,
+            disconnected=disconnected,
         )
         # 出现 empty 就说明还有静默路径没堵住：这是 bug 信号，不能只是静默记一行。
         if outcome == "empty":
@@ -378,13 +598,20 @@ class QueryService:
                 thread_id,
                 values.get("query"),
             )
+        # rejected_reason 的优先级：断开 > 致命拒绝。
+        # 断开时 fatal 通常是 None（客户端先走了），所以两者一般不冲突；
+        # 万一冲突，记 client_disconnect 更贴近事实——是客户端先中断了这次访问。
+        if disconnected:
+            rejected_reason = "client_disconnect"
+        else:
+            rejected_reason = values.get("rejected_reason") if fatal else None
         audit(
             user_id=str(ident["user_id"]) if ident else "<anonymous>",
             role=str(ident["role"]) if ident else "<none>",
             store_count=len(values.get("store_ids") or []),
             sql=values.get("sql"),
             outcome=outcome,
-            rejected_reason=values.get("rejected_reason") if fatal else None,
+            rejected_reason=rejected_reason,
             duration_ms=int((time.perf_counter() - started_at) * 1000),
             thread_id=thread_id,
             thread_owner=thread_owner,
@@ -419,7 +646,18 @@ class QueryService:
             logger.warning("捞取历史对话失败（忽略，按单轮处理）：{}", str(e))
             return []
 
-    async def _persist_turn(self, thread_id, query, sql, result, error, identity=None):
+    async def _persist_turn(
+        self,
+        thread_id,
+        query,
+        sql,
+        result,
+        error,
+        identity=None,
+        clarify=None,
+        dropped=None,
+        disconnected=False,
+    ):
         """流结束后落库（约束 S4：写库失败只记日志，不阻断响应）。
 
         归属写入（M1b-3，tasks 6.1 / 6.2）：新会话落库时同时写入
@@ -432,13 +670,58 @@ class QueryService:
         首次写入才认领，且不自动认领历史 NULL 数据：认领只发生在
         「会话由本次请求创建」这一种情形下，任何知道 thread_id 的人
         都无法把一条已有的无主会话占为己有。
+
+        ── 写入条件（session-write-contract）──────────────────────────────
+        基线 `conversation-storage/spec.md` 的写入契约要求：
+        「客户端断开且既无 sql 也无 error 时不写」。原实现是**无条件写**，
+        于是跑了一半就断开的轮次会留下一条 query + 三个 NULL 的空记录。
+
+        现在改为有条件：满足任一即写，否则跳过——
+          · 本轮产出了 sql
+          · 本轮产出了 error 帧
+          · 本轮产出了 clarify（反问也是一种结论）
+        其余情况（客户端在什么都没产出时断开）不写。
+        `outcome == rejected` 不单列：它有 fatal_error，fatal_error 会进 error_text，
+        故「有 error」已经覆盖了被拒绝的轮次。同一个判断只留一个来源。
+
+        ⚠️ **不写 chat_turn ≠ 不审计**。断开的轮次仍由 `_audit_turn` 记
+        `outcome="disconnected"` + `rejected_reason="client_disconnect"`。
+        会话表不写是因为「没有内容可记」，审计不能少是因为「发生了一次访问」。
+        这是契约两侧的要求，不能只做一半。
+
+        ⚠️ `clarify_json` **只写本轮新增的行，不回填历史 NULL**：
+        旧轮次的 clarify 从来没有被记过，事后无法还原（state 已丢），
+        给它们填 `null` 与留 NULL 是同一件事，回填只会制造「曾经记过」的错觉。
         """
+        # ── 该不该写这一轮 ──
+        # 判定在 `_should_persist_turn`（纯函数，可单测、可被反证精确打洞）。
+        # 注意 `rejected` 用 error 传进来时不区分：fatal_error 会进 error_text，
+        # 故「有 error」已经覆盖了被拒绝的轮次。这里不再单独收 outcome 参数，
+        # 免得同一个判断有两个来源（口径分叉的经典起点）。
+        if not _should_persist_turn(
+            sql=sql, error=error, clarify=clarify, disconnected=disconnected
+        ):
+            # 客户端断开 + 什么都没产出 → 不写（基线「空轮次不写」）
+            logger.info(
+                "客户端断开且本轮无 sql/error/clarify，跳过落库：thread_id={}", thread_id
+            )
+            return
+
         owner_id = identity["user_id"] if identity else None
         # 空列表 join 得 ""，与 None 区分："" 表示"记录了但辖域为空"，
         # None 表示"未记录"（加列前的历史数据）。语义不可合并。
         # 用 get(...) or [] 而非直接下标：identity 可能由测试替身注入，
         # 不保证一定带齐字段；缺字段时退化为"未记录"比抛 TypeError 更安全。
         org_path_snapshot = ",".join(identity.get("org_paths") or []) if identity else None
+        # clarify 载荷：{"message": ..., "dropped": [...]}，与 `_clarify_payload`
+        # 推给前端的结构**逐字一致**——两处不能有两种形状，否则刷新前后渲染不同。
+        clarify_json = None
+        if clarify:
+            clarify_json = json.dumps(
+                {"message": clarify, "dropped": list(dropped or [])},
+                ensure_ascii=False,
+                default=str,
+            )
         try:
             await self.chat_repository.get_or_create_conversation(
                 thread_id,
@@ -446,8 +729,16 @@ class QueryService:
                 owner_id=owner_id,
                 org_path_snapshot=org_path_snapshot,
             )
-            await self.chat_repository.add_turn(thread_id, query, sql, result, error)
+            await self.chat_repository.add_turn(
+                thread_id, query, sql, result, error, clarify_json=clarify_json
+            )
             await self.chat_repository.session.commit()
         except Exception as e:
-            logger.warning("会话落库失败（不影响响应）：{}", str(e))
+            # 契约：写库失败只记日志，不影响 SSE（下面 rollback 也不抛）。
+            # 计数是为了让「失败」在评测摘要里有一个数字可读——
+            # 注意 logger.warning 保留原样，计数只是**附加**信息。
+            n_fail = _count_persist_failure()
+            logger.warning(
+                "会话落库失败（不影响响应，本进程累计 {} 次）：{}", n_fail, str(e)
+            )
             await self.chat_repository.session.rollback()

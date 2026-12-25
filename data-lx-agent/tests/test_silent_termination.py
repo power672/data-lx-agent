@@ -102,7 +102,11 @@ class _FakeChatRepo:
     async def get_or_create_conversation(self, *_args, **_kwargs):
         return None
 
-    async def add_turn(self, thread_id, query, sql, result, error):
+    async def add_turn(self, thread_id, query, sql, result, error, clarify_json=None):
+        # clarify_json 是 session-write-contract ③ 新增的**关键字**参数。
+        # 假件必须跟着真签名走：漏了它，_persist_turn 会抛 TypeError，
+        # 而那个异常被 `except` 吞成一行 warning（"会话落库失败（不影响响应）"），
+        # 本文件却照样绿——落库失败被静默掉了。
         self.turns.append((thread_id, query, sql, result, error))
 
 

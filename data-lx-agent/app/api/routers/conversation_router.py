@@ -57,16 +57,29 @@ def _audit_not_owner(identity: Identity, thread_id: str, owner_id: str | None) -
 
 
 def _to_turn_dto(turn) -> TurnDTO:
-    """把 ORM 轮次转为 DTO，result_json 反序列化为数组（空则 null）。"""
+    """把 ORM 轮次转为 DTO，result_json / clarify_json 反序列化（空则 null）。
+
+    clarify_json（session-write-contract ③）：存的就是 SSE clarify 帧的载荷
+    `{"message": ..., "dropped": [...]}`，这里原样反序列化后交给前端还原提示条。
+    历史行（迁移前写入）本列为 NULL → clarify=None，前端沿用「只有进度条」的
+    老行为——**不回填**，见 `models/chat_turn.py` 的说明。
+    """
     result = None
     if turn.result_json:
         result = json.loads(turn.result_json)
+    clarify = None
+    if getattr(turn, "clarify_json", None):
+        # 只取 message / dropped 两项：多出来的键（未来若要扩载荷）不应
+        # 直接透给前端，也不应因为多了键就让整个 TurnDTO 校验失败。
+        raw = json.loads(turn.clarify_json)
+        clarify = {"message": raw.get("message", ""), "dropped": raw.get("dropped") or []}
     return TurnDTO(
         turn_no=turn.turn_no,
         query=turn.query,
         sql=turn.sql_text,
         result=result,
         error=turn.error_text,
+        clarify=clarify,
         created_at=turn.created_at,
     )
 

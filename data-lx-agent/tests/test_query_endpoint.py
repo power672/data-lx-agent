@@ -142,7 +142,10 @@ class _FakeChatRepo:
     async def get_or_create_conversation(self, *_args, **_kwargs):
         return None
 
-    async def add_turn(self, *args):
+    async def add_turn(self, *args, **kwargs):
+        # **kwargs 不能省：`_persist_turn` 用 `clarify_json=` 关键字传参。
+        # 漏了它，落库会抛 TypeError 并被吞成一行 warning，
+        # 本文件却照样绿——那是一层静默的假通过。
         self.turns.append(args)
 
 
