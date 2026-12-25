@@ -37,15 +37,22 @@ from app.conf.app_config import app_config  # noqa: E402
 REPO = ROOT.parent
 
 # L0 条款 → 验证器映射（键：<能力>#<标题片段>，宽松匹配：标题含片段即命中）
-# 注意：本表的值是**人写的说明**，probe_l0 只校验键是否登记，
-# 不校验值是否属实。2026-12-14 已发生一次：归属契约实现后
-# 本表仍写「待实现（M1）」。结构性修法见 roadmap/11 待升级项「状态表」。
+#
+# 值是**人写的说明**。2026-12-25 之前 probe_l0 只校验「键是否登记」、不校验值，
+# 因此漂移过 3 次：① 2026-12-14 归属契约实现后仍写「待实现（M1）」（纯文本，
+# 机械校验做不到）；② 2026-12-18「eval 13 条复算」过期两代（已在
+# doc-baseline-sync 改成不含数字的写法）；③ 2026-12-25 本表「13 条护栏」
+# 实际 42 条（l0map-value-check 修掉，并加了自动校验）。
+#
+# 现在 `_check_l0_value_declarations` 会校验两类数字：`test_xxx(N)` 与
+# `N 条护栏`。**改这两类数字时不用手改**——写错会被探针③ 直接判 FAIL。
+# 非数字的描述（如「待实现」「eval 全量」）仍无法机械校验，靠人工。
 L0_MAP = {
     "sql-security#四道防线": "eval C07 + 单测",
     "sse-protocol#核心字段": "eval 全量 + 前端解析",
     "query-api#鉴权契约": "单测 test_auth(7) + 越权用例 C14/C15/C16",
     "conversation-storage#归属契约": "单测 test_owner_scope(14) + test_route_auth(3) + 404 语义实测",
-    "org-scope-auth#行级": "13 条护栏 + 越权 C14/C16 + 注入后 EXPLAIN",
+    "org-scope-auth#行级": "42 条护栏 + 越权 C14/C16 + 注入后 EXPLAIN",
     "retrieval-contract#三路缺一不可": "eval C04 + 停 ES 人工验证（L2）",
     "metric-governance#唯一来源": "check_meta_yaml（停用指标不入向量库）",
     "metric-governance#口径变更流程": "版本递增 + 变更评审（L2）",
@@ -414,9 +421,20 @@ def probe_points() -> tuple[bool, str, list[str]]:
     return (not problems), detail, problems
 
 
-def probe_l0(root: Path | None = None) -> tuple[bool, int, list[str]]:
-    """探针③：每份基线的 [L0] 小节是否都有登记的验证器。"""
+def probe_l0(
+    root: Path | None = None, l0_map: dict[str, str] | None = None
+) -> tuple[bool, int, list[str]]:
+    """探针③：每份基线的 [L0] 小节是否都有登记的验证器（并校验值里的数字）。
+
+    两件事：
+      1. **键**：每个 `[L0]` 条款是否在 L0_MAP 里登记（原职责，未变）；
+      2. **值**：L0_MAP 值里写死的数字是否与真值一致（l0map-value-check 新增）。
+         详见 `_check_l0_value_declarations` 的注释。
+
+    l0_map 可注入，供 --self-test 用最小夹具，不依赖真实仓库。
+    """
     root = root if root is not None else ROOT
+    mapping = L0_MAP if l0_map is None else l0_map
     specs = root.parent / "openspec" / "specs"
     headings: list[tuple[str, str]] = []
     for spec in sorted(specs.glob("*/spec.md")):
@@ -427,15 +445,19 @@ def probe_l0(root: Path | None = None) -> tuple[bool, int, list[str]]:
             title = line.lstrip("#").strip()
             headings.append((cap, title))
 
-    unregistered = []
+    problems: list[str] = []
     for cap, title in headings:
         hit = any(
             key.split("#", 1)[0] == cap and key.split("#", 1)[1] in title
-            for key in L0_MAP
+            for key in mapping
         )
         if not hit:
-            unregistered.append(f"{cap}: {title}")
-    return (not unregistered), len(headings), unregistered
+            problems.append(f"{cap}: {title}")
+
+    # 值校验：即使某个条款没登记，其余已登记的值仍要查——两类问题是独立的。
+    problems.extend(_check_l0_value_declarations(root, mapping))
+
+    return (not problems), len(headings), problems
 
 
 def probe_tasks(root: Path | None = None) -> tuple[bool, int, list[str]]:
@@ -593,6 +615,102 @@ def _count_eval_cases(root: Path) -> int:
     return len(
         re.findall(r"^- id:", cases.read_text(encoding="utf-8"), flags=re.MULTILINE)
     )
+
+
+# ── 探针③ 的值校验（l0map-value-check，2026-12-25）───────────────────────
+#
+# 背景：L0_MAP 的值是**人写的说明**，probe_l0 原先只校验「键有没有登记」，
+# 不校验值属不属实。check_contracts.py:37-39 自注过这一点，并记下
+# 2026-12-14 那一次（归属契约实现后表里仍写「待实现（M1）」）。
+# 已观测 3 次漂移，其中 2 次是可机械化的数字，本函数守这两类：
+#
+#   A. `test_xxx(N)` —— N 与 tests/test_xxx.py 里 `def test_` 的函数数比对
+#   B. `N 条护栏`    —— N 与 eval/cases_chain.yaml 的 `- id:` 条数比对
+#
+# ⚠️ 为什么不查反向（tests/ 下每个 test_*.py 是否被某条 L0_MAP 提到）：
+#   本表的定义域是「**[L0] 条款**」，不是「测试文件」。仓库里有大量 test_*.py
+#   服务于 L1/L2 条款或不直接对应任何基线条目（test_access_plan.py 守的是重构
+#   不变量、test_request_id.py 守的是契约违约 #4）。若强查反向，要么把它们全
+#   登记进来（L0_MAP 就变成测试清单，不再是「L0 条款映射」），要么给每条加豁免
+#   标记（那就成了第二个黑名单，且必然越加越长）。**故意不查。**
+#
+# ⚠️ 与探针⑧ 的分工：③ 管「这个位置的值对不对」（结构校验，覆盖所有 N 条护栏）；
+#   ⑧ 管「那个已知错串有没有在别处复现」（黑名单，只认登记过的原串）。
+#   实例：L0_MAP 曾写「13 条护栏」（无「用例」二字），⑧ 的黑名单条目是
+#   「13 条护栏用例」，字符串不匹配而漏网；③ 上线后按类型拦住它。
+_L0_TEST_DECL_RE = re.compile(r"test_([a-z_0-9]+)\((\d+)\)")
+_L0_GUARD_DECL_RE = re.compile(r"(\d+)\s*条护栏")
+_L0_EVAL_DECL_RE = re.compile(r"eval\s+(\d+)\s*条")
+_L0_TEST_FUNC_RE = re.compile(r"^(?:async\s+)?def\s+test_", flags=re.MULTILINE)
+
+
+def _count_test_funcs(path: Path) -> int:
+    """数测试文件里 `def test_`（含 async）的函数个数。
+
+    ⚠️ 刻意**不**用 `_count_tests`（那个跑 pytest --collect-only）：两者口径不同。
+    L0_MAP 写的是「test_auth(7)」这种**函数条数**；collect 数会把 parametrize
+    展开成多条用例，与声明值对不上反而制造假报警。两个数都对，对应不同问题。
+    """
+    return len(_L0_TEST_FUNC_RE.findall(path.read_text(encoding="utf-8")))
+
+
+def _check_l0_value_declarations(
+    root: Path, l0_map: dict[str, str] | None = None
+) -> list[str]:
+    """校验 L0_MAP 值里写死的数字是否与真值一致（检查 A + 检查 B）。
+
+    l0_map 可注入：自检用它在临时目录里造最小夹具，避免依赖真实仓库
+    （否则真仓库一变、自检跟着漂）。
+    """
+    problems: list[str] = []
+    mapping = L0_MAP if l0_map is None else l0_map
+
+    n_cases: int | None = None
+    for key, value in mapping.items():
+        # 检查 A：test_xxx(N) 与真实函数数
+        for name, declared in _L0_TEST_DECL_RE.findall(value):
+            test_file = root / "tests" / f"test_{name}.py"
+            if not test_file.is_file():
+                problems.append(
+                    f"{key}: test_{name}({declared}) 指向的文件不存在"
+                    f"（应位于 tests/test_{name}.py）"
+                )
+                continue
+            actual = _count_test_funcs(test_file)
+            if int(declared) != actual:
+                problems.append(
+                    f"{key}: test_{name} 声明 {declared} 条，实际 {actual} 条"
+                )
+
+        # 检查 B：N 条护栏 与评测用例数
+        guard_decls = _L0_GUARD_DECL_RE.findall(value)
+        if guard_decls:
+            if n_cases is None:
+                cases_file = root / "eval" / "cases_chain.yaml"
+                n_cases = _count_eval_cases(root) if cases_file.is_file() else -1
+            for declared in guard_decls:
+                if n_cases < 0:
+                    problems.append(
+                        f"{key}: 声明 {declared} 条护栏，但 eval/cases_chain.yaml 不存在，"
+                        "无法核对真值"
+                    )
+                elif int(declared) != n_cases:
+                    problems.append(
+                        f"{key}: 声明 {declared} 条护栏，实际 {n_cases} 条"
+                    )
+
+        # 扩展位：`eval N 条`。当前 L0_MAP 里无此写法，留位是因为它和上面两类
+        # 同属「把可数的东西写进人写的说明」，下一处漂移很可能长成这个形状。
+        for declared in _L0_EVAL_DECL_RE.findall(value):
+            if n_cases is None:
+                cases_file = root / "eval" / "cases_chain.yaml"
+                n_cases = _count_eval_cases(root) if cases_file.is_file() else -1
+            if n_cases >= 0 and int(declared) != n_cases:
+                problems.append(
+                    f"{key}: 声明 eval {declared} 条，实际 {n_cases} 条"
+                )
+
+    return problems
 
 
 def _count_probes() -> int:
@@ -903,6 +1021,12 @@ def run_self_test() -> int:
 
         # ---- ③ probe_l0 ----
         # 探针取 root.parent/openspec/specs，故 root 是 repo，openspec 与它同级
+        #
+        # ⚠️ 这里必须注入 l0_map：probe_l0 现在还会校验值里的数字，
+        # 而临时夹具里没有 tests/ 与 eval/，若用真实 L0_MAP，
+        # 「test_auth(7)」会被判「文件不存在」→ 合规样本误 FAIL。
+        # 注入一个**不含数字声明**的映射，本样例只管「键是否登记」这件事。
+        l0_key_only = {f"{anchor_cap}#{anchor_title}": "eval C07 + 单测"}
         ok_l0 = t / "l0_ok"
         _write(
             ok_l0 / "openspec" / "specs" / anchor_cap / "spec.md",
@@ -915,7 +1039,72 @@ def run_self_test() -> int:
             "### Requirement: 自检未知条款 [L0]\n",
         )
         (bad_l0 / "repo").mkdir(parents=True, exist_ok=True)
-        _check("③ L0 条款映射", probe_l0, ok_l0 / "repo", bad_l0 / "repo")
+        _check("③ L0 条款映射", probe_l0, ok_l0 / "repo", bad_l0 / "repo",
+               l0_map=l0_key_only)
+
+        # ---- ③ 的值校验（l0map-value-check 新增，四组样例）----
+        #
+        # 夹具自造 tests/test_auth.py（7 个函数）与 eval/cases_chain.yaml（42 条），
+        # **不引用真实仓库的数字**——否则真仓库一变、自检跟着漂。
+        from_l0 = t / "l0_val"
+        _write(
+            from_l0 / "openspec" / "specs" / anchor_cap / "spec.md",
+            f"### Requirement: {anchor_title} [L0]\n",
+        )
+        val_root = from_l0 / "repo"
+        (val_root / "tests").mkdir(parents=True, exist_ok=True)
+        (val_root / "eval").mkdir(parents=True, exist_ok=True)
+        _write(
+            val_root / "tests" / "test_auth.py",
+            "".join(f"def test_case_{i}():\n    pass\n\n" for i in range(7)),
+        )
+        _write(
+            val_root / "eval" / "cases_chain.yaml",
+            "".join(f"- id: C{i:02d}\n" for i in range(1, 43)),
+        )
+
+        def _expect_val(
+            name: str,
+            value: str,
+            want_ok: bool,
+            keyword: str = "",
+        ) -> None:
+            """断言 probe_l0 在给定 value 下 PASS/FAIL，并可核对报错关键词。"""
+            l0_map = {f"{anchor_cap}#{anchor_title}": value}
+            try:
+                ok, _, problems = probe_l0(val_root, l0_map=l0_map)
+            except Exception as e:  # noqa: BLE001
+                results.append((name, False, f"抛异常：{type(e).__name__}: {e}"))
+                return
+            joined = " / ".join(problems)
+            if ok != want_ok:
+                results.append((
+                    name, False,
+                    f"期望 {'PASS' if want_ok else 'FAIL'}，"
+                    f"实际 {'PASS' if ok else 'FAIL'}：{joined or '（无报错）'}",
+                ))
+            elif keyword and keyword not in joined:
+                results.append((
+                    name, False, f"FAIL 了但报错不含「{keyword}」：{joined}",
+                ))
+            else:
+                results.append((
+                    name, True,
+                    f"PASS（{value}）" if want_ok else f"FAIL（{value}）",
+                ))
+
+        # 合规：声明 7 条 + 42 条护栏，与夹具一致
+        _expect_val("③ 值校验 · 合规", "test_auth(7) + 42 条护栏", True)
+        # 违规 A：函数条数声明错
+        _expect_val("③ 值校验 · test 条数错", "test_auth(8) + 42 条护栏",
+                    False, "声明 8 条，实际 7 条")
+        # 违规 B：护栏条数声明错（即 2026-12-25 真实发生的那次）
+        _expect_val("③ 值校验 · 护栏数错", "test_auth(7) + 13 条护栏",
+                    False, "声明 13 条护栏，实际 42 条")
+        # 违规 C：指向不存在的测试文件
+        _expect_val("③ 值校验 · 文件不存在", "test_nonexist(3) + 42 条护栏",
+                    False, "文件不存在")
+
 
         # ---- ④ probe_tasks ----
         ok_tasks = t / "tasks_ok" / "openspec" / "changes" / "foo" / "tasks.md"
