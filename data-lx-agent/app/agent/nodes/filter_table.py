@@ -1,7 +1,16 @@
 """表过滤节点（filter_table）
 
 LLM 根据用户问题过滤候选表与字段，保留真正相关的表/字段。
+
+**表保护（metric-aware-table-protection）**：LLM 过滤之后，再按候选指标的
+`relevant_columns` 做一次**确定性**的「补回」。原因是 LLM 选表时看不见指标口径，
+它会按「坪效 = GMV ÷ 面积」的直觉把 `dws_store_day` 剪掉，只留
+`ads_store_month` + `dim_store` —— 而 `ads_store_month` 没有 `date_id` 列，
+坪效的天数分母就无列可算。实测 26 轮里每轮都这么剪，C26 只有靠模型
+**违抗**表清单去硬写 `dws_store_day` 才对。
 """
+
+import copy
 
 import yaml
 from langchain_core.output_parsers import JsonOutputParser
@@ -14,24 +23,113 @@ from app.core.log import logger
 from app.prompt.prompt_loader import load_prompt
 
 
+def protected_tables_from_metrics(metric_infos: list[dict]) -> dict[str, set[str]]:
+    """从候选指标的 `relevant_columns` 算出「不得被剪」的表 → 列集合。
+
+    `relevant_columns` 的元素是 `"表.列"` 形式（实测 24 条指标全部如此）。
+    取**倒数第二段**作表名而不是第一段：口径里出现过 `dw.dim_store` 这种带
+    schema 前缀的三段写法，第一段会是 `dw`。
+
+    刻意不做任何「这列有没有用」的判断——判断权留给下一个节点。本函数的
+    唯一职责是**照单全收**，确定性来自「不做语义推理」。
+    """
+    protected: dict[str, set[str]] = {}
+    for metric in metric_infos or []:
+        for ref in metric.get("relevant_columns") or []:
+            parts = [p for p in str(ref).split(".") if p]
+            if len(parts) < 2:
+                # 只有表名没有列名（如 "fact_order"）时无法定位列，但表仍应受保护。
+                # 用一个空列集合表示「整表受保护、列不额外要求」。
+                if len(parts) == 1:
+                    protected.setdefault(parts[0], set())
+                continue
+            protected.setdefault(parts[-2], set()).add(parts[-1])
+    return protected
+
+
+def apply_table_protection(
+    table_infos: list[dict],
+    original_by_name: dict[str, dict],
+    protected: dict[str, set[str]],
+) -> tuple[list[str], list[str], list[str]]:
+    """把受保护的表/列补回 `table_infos`（**原地**修改）。
+
+    两条规则，都只看 `relevant_columns`，不看模型输出：
+
+    1. **整表恢复**：受保护的表被 LLM 整个剪掉了 → 用召回时的原貌加回
+       （列已经过 `merge_retrieved_info` 的可见性过滤，加回是安全的）。
+    2. **补列**：受保护的表还在，但它被 `relevant_columns` 点名的列被剪掉了
+       → 只补这些列（不从原貌整列恢复，避免把 LLM 主动排除的噪音列带回来）。
+
+    返回 `(整表恢复的表名, 补了列的表名, 召回到不了的表名)`。
+    第三项不是错误——它说明召回层就没取到这张表，只能记日志，不能凭空造表。
+    """
+    restored_tables: list[str] = []
+    patched_columns: list[str] = []
+    missing_tables: list[str] = []
+
+    present = {t["name"] for t in table_infos}
+
+    # 规则 1：整表恢复
+    for name in protected:
+        if name in present:
+            continue
+        if name not in original_by_name:
+            missing_tables.append(name)
+            continue
+        table_infos.append(original_by_name[name])
+        present.add(name)
+        restored_tables.append(name)
+
+    # 规则 2：补列（按原貌的列顺序补，保证 prompt 里列序稳定）
+    for table in table_infos:
+        need = protected.get(table["name"])
+        if not need:
+            continue
+        have = {c["name"] for c in table["columns"]}
+        if need <= have:
+            continue
+        source = {c["name"]: c for c in original_by_name[table["name"]]["columns"]}
+        added = False
+        for original_column in original_by_name[table["name"]]["columns"]:
+            name = original_column["name"]
+            if name in need and name not in have:
+                table["columns"].append(source[name])
+                added = True
+        if added:
+            patched_columns.append(table["name"])
+
+    return restored_tables, patched_columns, missing_tables
+
+
 async def filter_table(state: DataAgentState, runtime: Runtime[DataAgentContext]):
-    """过滤表与字段。"""
+    """过滤表与字段，再按指标口径做确定性表保护。"""
     writer = runtime.stream_writer
     writer({"stage": "按需过滤表"})
 
     query = state["query"]
     table_infos = state["table_infos"]
+    # 本节点此前**从未读 metric_infos**：它的 prompt 只有「问题 + 候选表」，
+    # 所以选表时不知道指标口径点名了哪几张表。这里读进来做两件事：
+    # ① 渲染给 LLM 看（辅助，让它知道为什么这些表不能剪）；
+    # ② 过滤后做确定性补回（兜底，不依赖模型是否遵守）。
+    metric_infos = state.get("metric_infos") or []
+
+    # 原貌快照：下面的 LLM 过滤是**原地** remove，若不先深拷贝，
+    # 受保护的表被剪掉后连原貌都没了，无从恢复。
+    original_by_name = {t["name"]: copy.deepcopy(t) for t in table_infos}
 
     # 1. LLM 过滤（YAML 序列化，allow_unicode + 不排序，最清晰）
     llm = runtime.context["llm"]
     prompt = PromptTemplate(
         template=load_prompt("filter_table_info"),
-        input_variables=["query", "table_infos"],
+        input_variables=["query", "table_infos", "metric_columns"],
     )
     chain = prompt | llm | JsonOutputParser()
     result = await chain.ainvoke({
         "query": query,
         "table_infos": yaml.dump(table_infos, allow_unicode=True, sort_keys=False),
+        "metric_columns": _render_metric_columns(metric_infos),
     })
 
     # 防御：result 应为 {表名: [字段名, ...]}
@@ -50,4 +148,51 @@ async def filter_table(state: DataAgentState, runtime: Runtime[DataAgentContext]
                     table_info["columns"].remove(column)
 
     logger.info("过滤后的表信息：{}", [t["name"] for t in table_infos])
+
+    # 3. 确定性表保护（metric-aware-table-protection）
+    #
+    # 为什么放在本节点内部而不是新开 `protect_tables` 节点：
+    # 它只读 `table_infos` + `metric_infos`、只写 `table_infos`，是 LLM 过滤的
+    # **同一个职责**（「决定哪些表进 prompt」）的后半段。新开节点会让图从 18 变 19，
+    # 连带 graph-manifest / 探针 / 多处文档数字同步，收益只是多一个名字。
+    protected = protected_tables_from_metrics(metric_infos)
+    restored, patched, missing = apply_table_protection(
+        table_infos, original_by_name, protected
+    )
+    if restored or patched or missing:
+        logger.info(
+            "表保护：整表恢复={} 补列={} 召回到不了={}",
+            restored, patched, missing,
+        )
+    logger.info("保护后的表信息：{}", [t["name"] for t in table_infos])
     return {"table_infos": table_infos}
+
+
+def _render_metric_columns(metric_infos: list[dict]) -> str:
+    """把「指标 → 口径点名的表.列」渲染成一段给 LLM 看的提示。
+
+    这是**辅助**，不是兜底：模型看懂了会更愿意保留这些表，看不懂也有
+    `apply_table_protection` 补回。刻意写成「必须保留」而不是「建议保留」，
+    但真正的保证不在措辞里。
+    """
+    protected = protected_tables_from_metrics(metric_infos)
+    if not protected:
+        return "（本次没有命中任何指标，按用户问题自行判断）"
+
+    lines = []
+    for metric in metric_infos:
+        columns = metric.get("relevant_columns") or []
+        if not columns:
+            continue
+        lines.append(
+            f"- {metric.get('name', '')} 的口径依赖：{'、'.join(columns)}"
+        )
+    if not lines:
+        return "（本次没有命中任何指标，按用户问题自行判断）"
+
+    tables = "、".join(sorted(protected))
+    return (
+        "\n".join(lines)
+        + f"\n\n⚠️ 上列的表（{tables}）是指标口径的组成部分，"
+        "**必须保留在结果里**，即使你认为单凭用户问题它们不重要。"
+    )

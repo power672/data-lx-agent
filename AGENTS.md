@@ -73,7 +73,7 @@ propose（写变更）→ 人工 review → apply（逐任务实现 + 验收）�
 ## 验证命令
 ```powershell
 cd data-lx-agent
-uv run python -m pytest tests/ -q                                       # 守卫单测（318 条）
+uv run python -m pytest tests/ -q                                       # 守卫单测（329 条）
 uv run python scripts/check_contracts.py                                # 契约探针（8 条）
 uv run python scripts/check_contracts.py --self-test                   # 探针自检（5 条 + 覆盖率）
 uv run python scripts/mint_token.py --persona region_east             # 签发开发 token

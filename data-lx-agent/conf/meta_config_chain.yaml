@@ -158,7 +158,7 @@ metrics:
     enabled: true
 
   - name: customer_count
-    description: 月活会员数——当月有过下单的去重会员人数。口径即 formula：COUNT(DISTINCT member_id)。注意与「来客数」（逐日逐店去重后求和，量级约 100 倍）区分，后者是另一个指标，暂未定义。
+    description: 月活会员数——当月有过下单的去重会员人数。口径即 formula：COUNT(DISTINCT member_id)。注意与「来客数」（逐日逐店去重后求和，量级差一到两个数量级）区分，后者是另一个指标，暂未定义。
     alias: [ 月活会员, 会员数, 下单会员数, 活跃会员 ]
     formula: "COUNT(DISTINCT fact_order.member_id)"
     unit: 人
@@ -188,7 +188,7 @@ metrics:
     enabled: true
 
   - name: sales_per_sqm
-    description: 日均坪效 = 总 GMV ÷ 有数据的营业日数 ÷ 去重后总面积。口径 SUM(dws_store_day.gmv)/COUNT(DISTINCT dws_store_day.date_id)/(SELECT SUM(area_sqm) FROM dw.dim_store)，单位元/㎡/天。分母的天数必须用「表里实际有数据的天数」，不得用自然月天数（DAY(LAST_DAY(...))）。当前数据覆盖 2026-11-09~11-30 共 22 天；若按 30 天摊会把无数据的 8 天当作"营业但零销售"，使结果偏低约 27%。
+    description: 日均坪效 = 总 GMV ÷ 有数据的营业日数 ÷ 去重后总面积。口径 SUM(dws_store_day.gmv)/COUNT(DISTINCT dws_store_day.date_id)/(SELECT SUM(area_sqm) FROM dw.dim_store)，单位元/㎡/天。分母的天数必须用「表里实际有数据的天数」，不得用自然月天数（DAY(LAST_DAY(...))）。
     alias: [ 坪效, 单位面积销售额, 面积效率, 日均坪效 ]
     formula: "SUM(dws_store_day.gmv)/COUNT(DISTINCT dws_store_day.date_id)/(SELECT SUM(area_sqm) FROM dw.dim_store)"
     unit: 元/㎡/天

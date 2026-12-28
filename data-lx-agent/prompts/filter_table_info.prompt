@@ -5,10 +5,14 @@
 候选表信息（YAML 格式）：
 {table_infos}
 
+命中指标的口径依赖（这些字段是权威公式的组成部分）：
+{metric_columns}
+
 任务：从候选表中筛选出与用户问题直接相关的表，以及每张表中相关的字段。
 
 要求：
 1. 只输出一个 JSON 对象，键是表名，值是该表相关字段名组成的数组，不要输出 JSON 以外的任何内容
 2. 只保留与用户问题相关的表和字段，无关的表和字段不要
 3. 如果选择了多张表，请确保包含表关联（join）所需的主外键字段
-4. 输出示例：{{"fact_order": ["order_amount", "region_id"], "dim_region": ["region_id", "region_name"]}}
+4. **上面「口径依赖」里点名的表和字段必须保留**：指标要算出来，缺一张表或一个字段就是错的。不要因为「单看用户问题用不上」就把它们剪掉。
+5. 输出示例：{{"fact_order": ["order_amount", "region_id"], "dim_region": ["region_id", "region_name"]}}

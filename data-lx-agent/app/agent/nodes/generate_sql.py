@@ -19,9 +19,13 @@ from app.prompt.prompt_loader import load_prompt
 # 只在**条件成立时**加，不是每条指标都挂：24 个指标里只有 2 条命中
 # （`store_daily_avg_gmv` / `sales_per_sqm`）。若所有指标都挂一条，
 # 模型会把它当模板噪音开始忽略——警告的价值在于「它很少出现」。
+#
+# 刻意**不举具体数字**（曾写「不得写成 30」）。30 是这条数据里 11 月的
+# 日历天数，也是 C27 历史上真写过的那个常数——把真数写在 prompt 里，
+# 哪怕是反例，也等于给模型一个可抄的素材（strip-volatile-numbers）。
 _DATE_DENOMINATOR_WARNING = (
     "⚠️ 分母的「天数」必须用 COUNT(DISTINCT date_id)，"
-    "不得写成 30 或 DAY(LAST_DAY(...))"
+    "不得写成日历天数的常数或 DAY(LAST_DAY(...))"
 )
 
 
