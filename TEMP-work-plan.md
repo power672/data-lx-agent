@@ -97,7 +97,7 @@
   - 为什么一起做：三者是同一个函数 `_persist_turn` 的三个缺口
   - 验收：一条端到端测试「断连 → 不落库」「反问 → 落库 → 刷新后仍在」
 
-- [x] **T3 · 根目录脚本失效（`test_agent_mock` / `test_agent_e2e`）** —— 半天 ✅ graph-traversal-test（归档 2026-12-28）
+- [x] **T3 · 根目录脚本失效（`test_agent_mock` / `test_agent_e2e`）** —— 半天 ✅ graph-traversal-test（归档 2026-12-28 `e238db4`）
   **已归档**（原「被 E1 阻塞」已由 E1 解除）
 
   **已完成的内容**：
@@ -199,7 +199,7 @@ C02 是分母位置错，C27 是分母写死——同属「不遵守指标口径
 
 ### 本分支的项
 
-- [x] **E1 · 门禁分层 + 用例加 `failure_mode`** —— 1 天 ✅ eval-gate-split（归档 2026-12-28）
+- [x] **E1 · 门禁分层 + 用例加 `failure_mode`** —— 1 天 ✅ eval-gate-split（归档 2026-12-28 `e238db4`）
   Gate 1 确定性（每轮全过，不过 exit 2）：5 条越权 + SQL 守卫拦截类 + 结果不变量
   Gate 2 能力（看趋势，跌破 exit 1）：37 条数值用例，报 pass@3 与全绿率
   `eval/cases_chain.yaml` 加 `failure_mode:`（formula_following / grain /
