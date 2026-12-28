@@ -96,8 +96,7 @@ data-lx-agent/
 ├── conf/               app_config.yaml、meta_config_chain.yaml（知识库构建）、
 │                       anomaly·dimension·grain.yaml；**meta_config.yaml 已作废**（超市模型遗留）
 ├── mysql/init/         建库与只读账号脚本
-├── frontend/           React + Echarts
-└── test_agent_e2e.py   真实环境端到端测试
+└── frontend/           React + Echarts
 ```
 
 ## 文档入口

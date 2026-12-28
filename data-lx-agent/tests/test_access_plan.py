@@ -70,13 +70,24 @@ def test_from_identity_handles_none_visible_cols():
 def test_fallback_matches_direct_computation():
     """④ `state` 里没有 `access_plan` 时，回退结果与直接算完全相等。
 
-    模拟「跳过 resolve_scope」的两条路径：`test_agent_mock` / `test_agent_e2e`
-    这两个根目录脚本就是直接从 START 之后手工造 state 的，不经 `resolve_scope`，
-    所以拿不到 `access_plan`。这条钉住回退分支必须与主分支等价。
+    模拟「跳过 resolve_scope」的路径：`test_graph_traversal.py` 用 Mock 仓储
+    直连图、跳过 `resolve_scope` 之前那层 HTTP 鉴权，手工造 state，
+    钉住 AccessPlan 的回退分支。
 
-    这也是本次重构**最大的盲区**：那两个脚本不在 pytest 里、探针跑不到。
+    ⚠️ 2026-12-28 语境变更（`graph-traversal-test`）：原来的两个根目录脚本
+    （`test_agent_mock` / `test_agent_e2e`）**完全没有 `identity`**，
+    所以它们连 `resolve_scope` 都进不去，自然也拿不到 `access_plan`。
+    迁移后的 `test_graph_traversal.py` 补了 `identity`，会真正经过
+    `resolve_scope` 并拿到 `access_plan`——**回退分支已不再被它走到**。
+
+    那这条测试还有没有必要？有。它守的不是「哪个脚本会走到回退」，
+    而是「回退与直接算等价」这个等式本身。因为「最小 state 直达节点」的
+    调用点仍然存在：`test_fatal_error_routing.py::test_validate_sql_does_not_clear_fatal_error`
+    等单测直接调节点、state 里没有 `access_plan`；将来的批处理 / 运维入口
+    若直接从 `execute_sql` 或 `merge_retrieved_info` 起手，同样没有。
+
     若节点里写成 `state["access_plan"].allowed`（直接下标），
-    它们会在无人察觉时 KeyError。本测试用与节点完全相同的表达式，
+    上述调用点会**在无人察觉时 KeyError**。本测试用与节点完全相同的表达式，
     把这个表达式本身钉死。
     """
     identity = {"user_id": "u1", "role": "franchisee",
