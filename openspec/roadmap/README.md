@@ -63,7 +63,7 @@
 
 ---
 
-## 二、迭代时间线（70 个归档变更）
+## 二、迭代时间线（71 个归档变更）
 
 ### 阶段一：2026-12-05 · 初建期（16 个）
 
@@ -95,7 +95,7 @@
 `baseline-consistency`（eval 退出码、recall 异常隔离、5 条探针）、
 `openspec-compliance`（9 份基线改写为 Requirement/Scenario，`archive` 可用）
 
-### 阶段四：2026-12-11 ~ 12-28 · 工具治理与权限加固（46 个）
+### 阶段四：2026-12-11 ~ 12-28 · 工具治理与权限加固（47 个）
 
 把"靠人"的地方变成"靠机器"：
 
@@ -144,10 +144,11 @@
 `session-write-contract`（写入契约落地：断开不写空轮次 / clarify 落库 / 断开必审计；落库失败计数可见）、
 `graph-traversal-test`（迁 `test_agent_mock` 进 `tests/` 守图拓扑：三路召回各断言一次 + 重试耗尽留 `state["error"]`；删零断言的 `test_agent_e2e`）、
 `eval-gate-split`（门禁分层：Gate1 确定性 / Gate2 多数投票 + 全绿率；Gate1 失败分 HARD/SOFT 归因，避免把能力抖动报成安全漏洞）、
-`result-invariants`（结果层不变量：占比自吞分母 / 零兜底，接进 execute_sql 与审计、评测透传；原三条，I2 全 NULL 实测 6/6 误报后删除——它标记的是正确答案）
+`result-invariants`（结果层不变量：占比自吞分母 / 零兜底，接进 execute_sql 与审计、评测透传；原三条，I2 全 NULL 实测 6/6 误报后删除——它标记的是正确答案）、
+`metric-formula-to-agent`（结构化口径到达模型：payload 加 `formula` / `MetricInfoState` 透传 / prompt 渲染「口径：」行 + 天数警告；delta 按新增基线四问落在 `metric-governance`，未新开基线；对照实验证明 A、B 各自有效但都不充分）
 
-> **交叉校验**：16 + 4 + 4 + 46 = **70**，与 §二 标题的「70 个归档变更」
-> 及 `openspec/changes/archive/` 的实际目录数一致（2026-12-28 实查 = 70）。
+> **交叉校验**：16 + 4 + 4 + 47 = **71**，与 §二 标题的「71 个归档变更」
+> 及 `openspec/changes/archive/` 的实际目录数一致（2026-12-28 实查 = 71）。
 
 ---
 

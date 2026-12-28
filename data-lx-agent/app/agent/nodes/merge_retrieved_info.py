@@ -50,13 +50,22 @@ def convert_column_info_from_qdrant_to_state(column_info: ColumnInfoQdrant) -> C
 
 
 def convert_metric_info_from_qdrant_to_state(metric_info: MetricInfoQdrant) -> MetricInfoState:
-    """MetricInfoQdrant → MetricInfoState（图状态中的指标结构）。"""
-    return MetricInfoState(
+    """MetricInfoQdrant → MetricInfoState（图状态中的指标结构）。
+
+    `formula` 用 `.get()` 读：它是后加的键，重建知识库之前写入的 payload
+    没有它；而 formula 在 metric_info 表里本身可空，所以「无键」与「空值」
+    都按「无结构化口径」处理，不写这个键（不写字面 None，见 MetricInfoState 注释）。
+    """
+    state = MetricInfoState(
         name=metric_info["name"],
         description=metric_info["description"],
         relevant_columns=metric_info["relevant_columns"],
         alias=metric_info["alias"],
     )
+    formula = (metric_info.get("formula") or "").strip()
+    if formula:
+        state["formula"] = formula
+    return state
 
 
 async def merge_retrieved_info(state: DataAgentState, runtime: Runtime[DataAgentContext]):

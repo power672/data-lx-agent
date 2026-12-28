@@ -14,6 +14,55 @@ from app.agent.state import DataAgentState, format_chat_history
 from app.core.log import logger
 from app.prompt.prompt_loader import load_prompt
 
+# 分母是「天数」时必须提醒模型用 COUNT(DISTINCT date_id) 的那句话。
+#
+# 只在**条件成立时**加，不是每条指标都挂：24 个指标里只有 2 条命中
+# （`store_daily_avg_gmv` / `sales_per_sqm`）。若所有指标都挂一条，
+# 模型会把它当模板噪音开始忽略——警告的价值在于「它很少出现」。
+_DATE_DENOMINATOR_WARNING = (
+    "⚠️ 分母的「天数」必须用 COUNT(DISTINCT date_id)，"
+    "不得写成 30 或 DAY(LAST_DAY(...))"
+)
+
+
+def _needs_date_warning(formula: str) -> bool:
+    """formula 是否「按天数算分母」：既用了 COUNT(DISTINCT ...) 又提到日期列。
+
+    两个条件都要满足。只看 `COUNT(DISTINCT` 会把 AOV / 连带率 / 会员渗透率
+    也算进来（它们按订单或会员去重，与天数无关）；只看 `date` 又会把
+    `ytd`（`WHERE date_id BETWEEN ...`，无 COUNT）算进来。
+    """
+    low = formula.lower()
+    return "count(distinct" in low and "date" in low
+
+
+def format_metric_infos(metric_infos: list[dict]) -> str:
+    """把 metric_infos 渲染成「名称 + 说明 + 口径」的文本块（供给 prompt）。
+
+    为什么不直接 `yaml.dump`（原来的写法）：YAML 会把 5 个键平铺成一段，
+    口径（formula）混在 relevant_columns / alias 里，模型读不出「这是公式」。
+    这里按「一条指标三行」的固定形状输出，让公式自成一行。
+
+    `formula` 是后加的键（见 `MetricInfoState`）：**没有就不输出「口径：」那行**，
+    不写 `口径：None`——模型会把字面 None 当成一个值去抄。
+    """
+    if not metric_infos:
+        return "（无）"
+
+    blocks: list[str] = []
+    for metric in metric_infos:
+        lines = [f"- {metric['name']}"]
+        description = (metric.get("description") or "").strip()
+        if description:
+            lines.append(f"说明：{description}")
+        formula = (metric.get("formula") or "").strip()
+        if formula:
+            lines.append(f"口径：{formula}")
+            if _needs_date_warning(formula):
+                lines.append(_DATE_DENOMINATOR_WARNING)
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
 
 async def generate_sql(state: DataAgentState, runtime: Runtime[DataAgentContext]):
     """生成 SQL。"""
@@ -41,7 +90,7 @@ async def generate_sql(state: DataAgentState, runtime: Runtime[DataAgentContext]
         "query": query,
         "chat_history": chat_history_text,
         "table_infos": yaml.dump(table_infos, allow_unicode=True, sort_keys=False),
-        "metric_infos": yaml.dump(metric_infos, allow_unicode=True, sort_keys=False),
+        "metric_infos": format_metric_infos(metric_infos),
         "date_info": yaml.dump(date_info, allow_unicode=True, sort_keys=False),
         "db_info": yaml.dump(db_info, allow_unicode=True, sort_keys=False),
         "scope_hint": state.get("scope_hint", ""),

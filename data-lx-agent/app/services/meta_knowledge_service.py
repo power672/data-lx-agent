@@ -337,10 +337,23 @@ class MetaKnowledgeService:
 
     @staticmethod
     def _convert_metric_info_to_qdrant(metric_info: MetricInfoMySQL) -> MetricInfoQdrant:
-        return MetricInfoQdrant(
+        payload = MetricInfoQdrant(
             id=metric_info.id,
             name=metric_info.name,
             description=metric_info.description,
             relevant_columns=metric_info.relevant_columns,
             alias=metric_info.alias,
         )
+        # 口径直传（metric-formula-to-agent）：formula 之前只存在 MySQL，
+        # 从未进 payload，于是模型看到的口径只有 description 里的散文。
+        # 空值时**不写这个键**——写 `None` 会让下游拿到「有键但无值」，
+        # 与「旧 payload 没这个键」两种情况行为不一致；只在有值时写，
+        # 下游用 .get() 一处判空就够。
+        #
+        # 用 `strip()` 判空而不是 `if metric_info.formula`：纯空白（"   "）在
+        # 布尔判断里为真，会被当成「有口径」写进 prompt，渲染出孤零零的
+        # 「口径：   」一行——比没有更糟。配置是人手写的，空白是真会出现的值。
+        formula = (metric_info.formula or "").strip()
+        if formula:
+            payload["formula"] = formula
+        return payload

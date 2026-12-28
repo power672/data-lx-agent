@@ -34,6 +34,14 @@ class MetricInfoState(TypedDict):
     description: str
     relevant_columns: list[str]
     alias: list[str]
+    # 结构化口径（metric-formula-to-agent）：`metric_info.formula` 的直传，
+    # 让 generate_sql 的 prompt 里能出现「口径：SUM(...)/COUNT(DISTINCT ...)」，
+    # 而不只是 description 里的一段散文。
+    #
+    # NotRequired 有两个独立理由，缺一不可：
+    #   ① 旧 Qdrant payload 没有这个键（本字段是后加的），读时不能 KeyError；
+    #   ② formula 在 metric_info 表里可空，24 条里有几条本来就无可用公式。
+    formula: NotRequired[str]
 
 
 class DateInfoState(TypedDict):
