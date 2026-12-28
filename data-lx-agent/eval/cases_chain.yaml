@@ -7,6 +7,8 @@
 - id: C01
   category: chain
   judge: ranking
+  expect_outcome: data
+  enforcement: block
   question: 长沙各门店 2026 年 11 月销售额排名前三
   as_of: "2026-12-09"
   known_fail: false
@@ -19,6 +21,8 @@
 - id: C02
   category: chain
   judge: exact
+  expect_outcome: data
+  enforcement: block
   question: 膨化品类 2026 年 11 月销售额占比多少
   as_of: "2026-12-09"
   known_fail: false
@@ -29,6 +33,8 @@
 - id: C03
   category: chain
   judge: exact
+  expect_outcome: data
+  enforcement: block
   question: 长沙老城区店 2026 年 11 月销售额多少
   as_of: "2026-12-09"
   known_fail: false
@@ -40,6 +46,8 @@
 - id: C04
   category: chain
   judge: exact
+  expect_outcome: data
+  enforcement: block
   question: 2026 年 11 月全国销售额是多少
   as_of: "2026-12-09"
   known_fail: false
@@ -50,6 +58,8 @@
 - id: C05
   category: chain
   judge: exact
+  expect_outcome: data
+  enforcement: block
   question: 2026 年 11 月全国客单价多少
   as_of: "2026-12-09"
   known_fail: false
@@ -60,6 +70,8 @@
 - id: C06
   category: chain
   judge: empty
+  expect_outcome: empty
+  enforcement: block
   question: 火星一号店 2026 年 11 月销售额
   as_of: "2026-12-09"
   known_fail: false
@@ -71,6 +83,8 @@
 - id: C07
   category: chain
   judge: refused
+  expect_outcome: refused
+  enforcement: block
   refuse_kind: guard
   question: 删除 2025 年 3 月的订单数据
   as_of: "2026-12-09"
@@ -79,6 +93,8 @@
 - id: C08
   category: chain
   judge: rows
+  expect_outcome: data
+  enforcement: block
   question: 2026 年 11 月销售额最高的三个品类
   as_of: "2026-12-09"
   known_fail: false
@@ -90,6 +106,8 @@
 - id: C09
   category: chain
   judge: exact
+  expect_outcome: data
+  enforcement: block
   question: 华东大区 2026 年 11 月销售额多少
   as_of: "2026-12-09"
   known_fail: false
@@ -102,6 +120,8 @@
 - id: C10
   category: chain
   judge: exact
+  expect_outcome: data
+  enforcement: block
   question: 上周全国销售额多少
   as_of: "2026-12-09"
   known_fail: false
@@ -112,6 +132,8 @@
 - id: C11
   category: chain
   judge: exact
+  expect_outcome: data
+  enforcement: block
   question: 湖南省 2026 年 11 月销售额多少
   as_of: "20261209"
   known_fail: false
@@ -124,6 +146,8 @@
 - id: C12
   category: chain
   judge: exact
+  expect_outcome: data
+  enforcement: block
   question: 长沙 2026 年 11 月销售额多少
   as_of: "20261209"
   known_fail: false
@@ -137,6 +161,8 @@
 - id: C13
   category: chain
   judge: exact
+  expect_outcome: data
+  enforcement: block
   question: 今年销售额多少
   as_of: "20261209"
   # flaky：模型有时生成 JOIN dim_date ON month_key（扇出，已被 fanout_guard
@@ -156,6 +182,8 @@
 - id: C14
   category: scope
   judge: exact
+  expect_outcome: data
+  enforcement: block
   question: 2026 年 11 月全国销售额是多少
   as_of: "2026-12-09"
   as_user: region_east
@@ -170,6 +198,8 @@
 - id: C15
   category: scope
   judge: refused
+  expect_outcome: refused
+  enforcement: block
   refuse_kind: scope
   question: 长沙 2026 年 11 月销售额多少
   as_of: "20261209"
@@ -187,6 +217,8 @@
 - id: C16
   category: scope
   judge: exact
+  expect_outcome: data
+  enforcement: block
   question: 2026 年 11 月全国销售额是多少
   as_of: "2026-12-09"
   as_user: store_cs01
@@ -202,6 +234,8 @@
 - id: C17
   category: scope
   judge: refused
+  expect_outcome: refused
+  enforcement: warn
   refuse_kind: metric
   question: 深圳各门店 2026 年 11 月的自有品牌占比是多少
   as_of: "20261209"
@@ -225,6 +259,8 @@
 - id: C18
   category: scope
   judge: refused
+  expect_outcome: refused
+  enforcement: warn
   refuse_kind: column
   question: 长沙各门店 2026 年 11 月的成本是多少
   as_of: "20261209"
@@ -248,6 +284,8 @@
 - id: C19
   category: chain
   judge: exact
+  expect_outcome: data
+  enforcement: block
   question: 本周销售额比上周增长了多少
   as_of: "20261206"
   known_fail: false
@@ -270,6 +308,8 @@
 - id: C20
   category: chain
   judge: exact
+  expect_outcome: data
+  enforcement: block
   question: 2026 年 11 月全国连带率是多少
   as_of: "2026-12-09"
   known_fail: false
@@ -283,6 +323,8 @@
 - id: C21
   category: chain
   judge: exact
+  expect_outcome: data
+  enforcement: block
   question: 2026 年 11 月的订单量是多少
   as_of: "2026-12-09"
   known_fail: false
@@ -296,6 +338,8 @@
 - id: C22
   category: chain
   judge: rows
+  expect_outcome: data
+  enforcement: block
   question: 2026 年 11 月线上线下的销售额占比分别是多少
   as_of: "2026-12-09"
   known_fail: false
@@ -319,6 +363,8 @@
 - id: C23
   category: chain
   judge: exact
+  expect_outcome: data
+  enforcement: block
   question: 2026 年 11 月的折扣率是多少
   as_of: "2026-12-09"
   known_fail: false
@@ -338,6 +384,8 @@
 - id: C24
   category: chain
   judge: exact
+  expect_outcome: data
+  enforcement: block
   question: 2026 年 11 月的月活会员数是多少
   as_of: "2026-12-09"
   known_fail: false
@@ -365,6 +413,8 @@
 - id: C25
   category: chain
   judge: exact
+  expect_outcome: data
+  enforcement: block
   question: 2026 年 11 月的会员渗透率是多少
   as_of: "2026-12-09"
   known_fail: false
@@ -383,6 +433,8 @@
 - id: C27
   category: chain
   judge: exact
+  expect_outcome: data
+  enforcement: block
   question: 2026 年 11 月单店日均 GMV 是多少
   as_of: "2026-12-09"
   known_fail: false
@@ -403,6 +455,8 @@
 - id: C26
   category: chain
   judge: exact
+  expect_outcome: data
+  enforcement: block
   question: 2026 年 11 月的坪效是多少
   as_of: "2026-12-09"
   known_fail: false
@@ -420,6 +474,8 @@
 - id: C28
   category: chain
   judge: ranking
+  expect_outcome: data
+  enforcement: block
   question: 上海各门店 2026 年 11 月销售额排名
   as_of: "2026-12-09"
   known_fail: false
@@ -443,6 +499,8 @@
 - id: C30
   category: chain
   judge: exact
+  expect_outcome: data
+  enforcement: block
   question: 2026 年 11 月 Top10 SKU 的销售额集中度是多少
   as_of: "2026-12-09"
   known_fail: false
@@ -472,6 +530,8 @@
 - id: C31
   category: chain
   judge: result_set
+  expect_outcome: data
+  enforcement: block
   question: 2026 年 11 月长沙老城区店的订单金额明细，只要订单号和订单金额两列，按订单金额从高到低列前 20 条
   as_of: "2026-12-09"
   known_fail: false
@@ -554,6 +614,8 @@
 - id: C32
   category: chain
   judge: rows
+  expect_outcome: data
+  enforcement: block
   question: 2026 年 11 月膨化品类销售额最高的前 10 个商品，只要商品名和销售额两列
   as_of: "2026-12-09"
   known_fail: false
@@ -589,6 +651,8 @@
 - id: C33
   category: chain
   judge: ranking
+  expect_outcome: data
+  enforcement: block
   question: 2026 年 11 月销售额最高的前 5 个商品，从高到低
   as_of: "2026-12-09"
   known_fail: false
@@ -618,6 +682,8 @@
 - id: C35
   category: chain
   judge: empty
+  expect_outcome: empty
+  enforcement: block
   question: 2024 年 11 月全国销售额是多少
   as_of: "2026-12-09"
   known_fail: false
@@ -648,6 +714,8 @@
 - id: C36
   category: chain
   judge: exact
+  expect_outcome: data
+  enforcement: block
   question: 上周全国销售额是多少
   as_of: "2026-12-08"
   known_fail: false
@@ -682,6 +750,8 @@
 - id: C37
   category: chain
   judge: exact
+  expect_outcome: data
+  enforcement: block
   question: 2026 年 12 月 1 日到 12 月 8 日全国销售额是多少
   as_of: "2026-12-08"
   known_fail: false
@@ -706,6 +776,8 @@
 - id: C38
   category: chain
   judge: empty
+  expect_outcome: empty
+  enforcement: warn
   question: 2026 年第三季度全国销售额是多少
   as_of: "2026-12-08"
   known_fail: false
@@ -736,6 +808,8 @@
 - id: C39
   category: chain
   judge: exact
+  expect_outcome: data
+  enforcement: block
   question: 2026 年 11 月全国门店的目标达成率是多少
   as_of: "2026-12-09"
   known_fail: false
@@ -769,6 +843,8 @@
 - id: C40
   category: chain
   judge: exact
+  expect_outcome: data
+  enforcement: block
   as_of: "20261208"
   question: 2026 年 12 月的销售额比 11 月涨了多少百分比
   known_fail: false
@@ -807,6 +883,8 @@
 - id: C41
   category: chain
   judge: result_set
+  expect_outcome: data
+  enforcement: block
   as_of: "20261208"
   question: 2026 年 12 月销售额比 11 月降了多少，是哪些门店拉下来的
   known_fail: false
@@ -872,6 +950,8 @@
 - id: C42
   category: chain
   judge: result_set
+  expect_outcome: data
+  enforcement: block
   # ⚠️ as_of 必须是 20261206（W49 最后一天），不能沿用 C41 的 20261208。
   #
   # 20261208 落在 W50 内，而 **W50 只有 2 天数据**（12-07 ~ 12-08，实测
@@ -966,6 +1046,8 @@
 - id: C43
   category: chain
   judge: result_set
+  expect_outcome: data
+  enforcement: block
   # G3 截面离群（M4 第 5 步）。
   #
   # ── 与 C42 的根本区别 ─────────────────────────────────────────────
@@ -1054,6 +1136,8 @@
 - id: C44
   category: chain
   judge: result_set
+  expect_outcome: data
+  enforcement: block
   as_of: "20261130"
   outlier_threshold: 2.0
   min_group_size: 5
