@@ -86,10 +86,11 @@ npm run dev        # http://localhost:5173
 openspec/               规格驱动开发（SDD）的全部产物
 ├── project.md          项目边界与铁律
 ├── config.yaml         硬约束摘要
-├── specs/              基线契约 9 份（sse-protocol / query-api / sql-security /
+├── specs/              基线契约 10 份（sse-protocol / query-api / sql-security /
 │                       conversation-storage / eval-contract / retrieval-contract /
-│                       metric-governance / org-scope-auth / semantic-slots）
-└── changes/archive/    59 个已完成变更（含验收结论）；进行中 0
+│                       metric-governance / org-scope-auth / semantic-slots /
+│                       result-invariants）
+└── changes/archive/    70 个已完成变更（含验收结论）；进行中 0
 
 data-lx-agent/
 ├── app/                agent / api / clients / core / models / repositories / services

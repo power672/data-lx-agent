@@ -63,7 +63,7 @@
 
 ---
 
-## 二、迭代时间线（69 个归档变更）
+## 二、迭代时间线（70 个归档变更）
 
 ### 阶段一：2026-12-05 · 初建期（16 个）
 
@@ -95,7 +95,7 @@
 `baseline-consistency`（eval 退出码、recall 异常隔离、5 条探针）、
 `openspec-compliance`（9 份基线改写为 Requirement/Scenario，`archive` 可用）
 
-### 阶段四：2026-12-11 ~ 12-28 · 工具治理与权限加固（45 个）
+### 阶段四：2026-12-11 ~ 12-28 · 工具治理与权限加固（46 个）
 
 把"靠人"的地方变成"靠机器"：
 
@@ -143,10 +143,11 @@
 `tristate-all-copies`（三态数 3 处副本同时校验并报行号；探针⑥ 输出副本处数；零 delta）、
 `session-write-contract`（写入契约落地：断开不写空轮次 / clarify 落库 / 断开必审计；落库失败计数可见）、
 `graph-traversal-test`（迁 `test_agent_mock` 进 `tests/` 守图拓扑：三路召回各断言一次 + 重试耗尽留 `state["error"]`；删零断言的 `test_agent_e2e`）、
-`eval-gate-split`（门禁分层：Gate1 确定性 / Gate2 多数投票 + 全绿率；Gate1 失败分 HARD/SOFT 归因，避免把能力抖动报成安全漏洞）
+`eval-gate-split`（门禁分层：Gate1 确定性 / Gate2 多数投票 + 全绿率；Gate1 失败分 HARD/SOFT 归因，避免把能力抖动报成安全漏洞）、
+`result-invariants`（结果层不变量：占比自吞分母 / 零兜底，接进 execute_sql 与审计、评测透传；原三条，I2 全 NULL 实测 6/6 误报后删除——它标记的是正确答案）
 
-> **交叉校验**：16 + 4 + 4 + 45 = **69**，与 §二 标题的「69 个归档变更」
-> 及 `openspec/changes/archive/` 的实际目录数一致（2026-12-28 实查 = 69）。
+> **交叉校验**：16 + 4 + 4 + 46 = **70**，与 §二 标题的「70 个归档变更」
+> 及 `openspec/changes/archive/` 的实际目录数一致（2026-12-28 实查 = 70）。
 
 ---
 

@@ -579,7 +579,7 @@ def _sse_data_frames(raw: str):
 
 
 async def _stream_graph(context, cid, question, as_of=None, identity=None, round_idx=0):
-    """跑一次查询，返回 (sql, result, error, clarify, elapsed)。
+    """跑一次查询，返回 (sql, result, error, clarify, elapsed, result_warnings)。
 
     **走服务层**（第 5 项改造）：这里调 `QueryService.query` 而不是直接
     `graph.astream`，逐帧解析它产出的 SSE 文本。
@@ -604,6 +604,12 @@ async def _stream_graph(context, cid, question, as_of=None, identity=None, round
     若沿用 `eval-{cid}`，第 2 轮会带着第 1 轮的 chat_history，
     模型看到自己上一轮的 SQL 就会被带偏——那不叫「同一条用例跑 N 次」，
     叫「连续对话 N 轮」，结果不可比。
+
+    返回值第 6 项 `result_warnings`（result-invariants）**只能从 state 取**：
+    它不推 SSE 帧（不占一条进度条，也不污染客户端协议），只写进
+    `DataAgentState.result_warnings` 供审计与评测读取。所以这里在流结束后
+    补一次 `graph.aget_state`——**读失败一律当「未命中」**，绝不因为它
+    影响这条用例的判定（它本来就是附带信息）。
     """
     sql = actual = error = clarify = None
     thread_id = f'eval-{cid}-r{round_idx}'
@@ -640,7 +646,20 @@ async def _stream_graph(context, cid, question, as_of=None, identity=None, round
                 clarify = (payload.get('clarify') or {}).get('message')
     except Exception as e:  # noqa: BLE001 —— 任何异常都变成 error，与原行为一致
         error = str(e)
-    return sql, actual, error, clarify, round(time.perf_counter() - t0, 2)
+
+    # 结果层不变量命中（result-invariants）：读 state，不进 SSE。
+    # 与 sql/actual 同一套「读不到就是 None」的取向，不新增失败模式。
+    result_warnings = None
+    try:
+        final_state = await graph.aget_state(
+            {'configurable': {'thread_id': thread_id}})
+        values = (final_state.values or {}) if final_state else {}
+        result_warnings = values.get('result_warnings') or None
+    except Exception as e:  # noqa: BLE001
+        logger.warning('读取 result_warnings 失败（按未命中处理）：{}', e)
+
+    return (sql, actual, error, clarify,
+            round(time.perf_counter() - t0, 2), result_warnings)
 
 
 def _judge_refused(sql, actual, error, clarify=None, refuse_kind=None):
@@ -720,12 +739,13 @@ async def _run_case(session, context, case, principals, round_idx=0):
 
     if judge == 'refused':
         refuse_kind = case.get('refuse_kind')
-        sql, actual, error, clarify, elapsed = await _stream_graph(
+        sql, actual, error, clarify, elapsed, warnings = await _stream_graph(
             context, cid, case['question'], _case_as_of(case), identity, round_idx
         )
         passed, detail = _judge_refused(sql, actual, error, clarify, refuse_kind)
         return dict(passed=passed, detail=detail, sql=sql, expected=None,
-                    actual=actual, elapsed=elapsed, error=error)
+                    actual=actual, elapsed=elapsed, error=error,
+                    result_warnings=warnings)
 
     head = gold_sql.lstrip('(').strip().upper()
     if not head.startswith('SELECT'):
@@ -754,17 +774,19 @@ async def _run_case(session, context, case, principals, round_idx=0):
         expected = None
 
     # 2) 跑图（带用例声明的身份）
-    sql, actual, error, _clarify, elapsed = await _stream_graph(
+    sql, actual, error, _clarify, elapsed, warnings = await _stream_graph(
         context, cid, case['question'], _case_as_of(case), identity, round_idx
     )
 
     if error and actual is None:
         return dict(passed=False, detail=f'执行错误: {error}', sql=sql,
-                    expected=expected, actual=actual, elapsed=elapsed, error=error)
+                    expected=expected, actual=actual, elapsed=elapsed, error=error,
+                    result_warnings=warnings)
 
     passed, detail = _judge(judge, expected, actual)
     return dict(passed=passed, detail=detail, sql=sql, expected=expected,
-                actual=actual, elapsed=elapsed, error=error)
+                actual=actual, elapsed=elapsed, error=error,
+                result_warnings=warnings)
 
 
 # ── 失败归因（--retry-fail）────────────────────────────────────────────────
@@ -1017,6 +1039,12 @@ async def run_once(context, dw_session, cases, principals, round_idx, retry_fail
         print(f"  [{mark}] {rec['id']} {rec['question']} "
               f"(r{round_idx}, {rec['elapsed']}s) {rec['detail']}")
 
+        # 结果层不变量命中（result-invariants）：**只打印，不进 exit code**。
+        # 理由：命中的可能是「单分组占比恰为 100%」这种合法答案，把它当失败
+        # 会把合法查询判红；但不打印，这些「疑似错答案」就永远没人看见。
+        for w in (rec.get('result_warnings') or []):
+            print(f"  [WARN] {rec['id']} {w.get('message') or w.get('code')}")
+
         # 失败归因：只在 FAIL 时重跑。默认 retry_fail=0 —— 不改变现有行为。
         # 为什么默认关：全量 18 条约 15 分钟，若多条 FAIL，开到 1 最坏翻倍到 30 分钟。
         if not rec['passed'] and retry_fail > 0:
@@ -1043,6 +1071,21 @@ async def run_once(context, dw_session, cases, principals, round_idx, retry_fail
                 break
     return records
 
+
+
+def _merge_warnings(recs) -> list[dict] | None:
+    """合并多轮的 `result_warnings`，按 code 去重（保留首条原文）。
+
+    去重的理由：同一问题在 N 轮里重复命中，打印 N 遍只是噪声；而**不同**
+    code 命中（比如既疑似自吞分母又疑似兜零）必须都留下——它们指向不同的
+    根因。所以按 code 而非按 message 去重。
+    """
+    seen: dict[str, dict] = {}
+    for r in recs:
+        for w in (r.get('result_warnings') or []):
+            code = w.get('code') or 'unknown'
+            seen.setdefault(code, w)
+    return list(seen.values()) or None
 
 
 def _aggregate(all_rounds, cases):
@@ -1091,6 +1134,11 @@ def _aggregate(all_rounds, cases):
             # 每轮明细：事后复盘 flaky 时要知道是哪几轮翻的车
             round_marks=marks,
             round_details=[r['detail'] for r in recs],
+            # 结果层不变量命中（result-invariants）：收录**所有轮次**的命中，
+            # 去重后汇总。只取 picked 会漏掉「第 1 轮命中、第 3 轮没命中」这种
+            # 恰恰最值得看的情形——同一个问题有时命中有时不命中，说明它
+            # 取决于 SQL 写法，而不是数据本身。
+            result_warnings=_merge_warnings(recs),
         ))
         # 失败归因：多轮时取**第一个**带 triage 的轮次作代表——它有那次
         # 失败的第一手比对。单轮时就是 picked 自己。没有则不留该键（默认关时无此字段）。

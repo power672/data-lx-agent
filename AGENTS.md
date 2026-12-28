@@ -40,7 +40,7 @@ propose（写变更）→ 人工 review → apply（逐任务实现 + 验收）�
 ## 验证命令
 ```powershell
 cd data-lx-agent
-uv run python -m pytest tests/ -q                                       # 守卫单测（294 条）
+uv run python -m pytest tests/ -q                                       # 守卫单测（306 条）
 uv run python scripts/check_contracts.py                                # 契约探针（8 条）
 uv run python scripts/check_contracts.py --self-test                   # 探针自检（5 条 + 覆盖率）
 uv run python scripts/mint_token.py --persona region_east             # 签发开发 token
@@ -96,9 +96,9 @@ data-lx-agent/frontend/  React + Echarts
 - **模型端点**：默认走 token plan（OpenAI 兼容，P50 ≈ 15s）；
   直连官方 DeepSeek（P50 ≈ 3.4s）可用 `--env-file .env.deepseek` 切换。
   单测不调模型，仅评测与冒烟受影响。
-- **规范**：9 份基线（Requirement/Scenario 结构），openspec validate --specs 9 passed
+- **规范**：10 份基线（Requirement/Scenario 结构），openspec validate --specs 10 passed
 - **探针**：scripts/check_contracts.py 八条
-- **已归档**：69 个变更，最近为 `eval-gate-split`（门禁分层：Gate1 确定性 / Gate2 多数投票 + HARD/SOFT 归因）、`graph-traversal-test`（迁 `test_agent_mock` 进 `tests/` 守图拓扑；删 `test_agent_e2e`）、`session-write-contract`（写入契约 + 落库失败可见）
+- **已归档**：70 个变更，最近为 `result-invariants`（结果层不变量：占比自吞分母 / 零兜底；原三条，I2 全 NULL 实测 6/6 误报后删除）、`eval-gate-split`（门禁分层：Gate1 确定性 / Gate2 多数投票 + HARD/SOFT 归因）、`graph-traversal-test`（迁 `test_agent_mock` 进 `tests/` 守图拓扑；删 `test_agent_e2e`）
 - **进行中**：无
 - **下一步**：见 `openspec/roadmap/11-进度总览.md` 的「剩余工作总览」（唯一排期源）；排期见 `TEMP-work-plan.md`（临时）。
   当前下一项是第 9 项 `scope` 字段：做还是删（暂不处理，有重开条件）。

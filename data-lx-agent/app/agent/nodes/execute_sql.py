@@ -25,6 +25,7 @@ from app.agent.scope_columns import (
     referenced_source_columns,
     trim_by_output_columns,
 )
+from app.agent.result_invariants import check_result_invariants
 from app.agent.state import DataAgentState
 from app.core.log import logger
 
@@ -82,5 +83,29 @@ async def execute_sql(state: DataAgentState, runtime: Runtime[DataAgentContext])
         logger.info("列级裁剪：allowed={} trimmed={}", sorted(allowed), trimmed)
 
     logger.info("执行 SQL 结果：{}", result)
+
+    # 3 结果层不变量（result-invariants）：在推 result 帧**之前**检查，
+    # 这样提示能早于数据出现（与 scope_notice 同一个理由）。
+    #
+    # ⚠️ 三条纪律，改动前先读：
+    #   · **不改 result 帧内容**——命中的可能是「单组占比 100%」这种合法答案，
+    #     数据必须原样给用户；
+    #   · **不阻断、不抛异常**——check_result_invariants 内部已吞掉所有异常；
+    #   · 文案统一写「疑似」，不写「错误」。
+    findings = check_result_invariants(sql, result)
+    warnings_payload = None
+    if findings:
+        warnings_payload = [
+            {"code": f.code, "message": f.message, "evidence": f.evidence}
+            for f in findings
+        ]
+        # 只推一条 stage（取首条）：多条命中时全推会把进度条刷满，
+        # 而它们都已在 state 里，审计与评测都能取到全部。
+        writer({"stage": findings[0].message})
+        logger.info("结果不变量命中 {} 条：{}",
+                    len(findings), [f.code for f in findings])
+
     writer({"result": result})
+    if warnings_payload is not None:
+        return {"result_warnings": warnings_payload}
     return {}

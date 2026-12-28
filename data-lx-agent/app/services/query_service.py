@@ -615,6 +615,10 @@ class QueryService:
             duration_ms=int((time.perf_counter() - started_at) * 1000),
             thread_id=thread_id,
             thread_owner=thread_owner,
+            # 结果层不变量命中（result-invariants）：**只附带，不改 outcome**。
+            # 放在这里而不是 outcome 一支，是因为它和「这一轮成功与否」正交——
+            # 「单分组占比 100%」可能是完全正确的答案。
+            result_warnings=values.get("result_warnings"),
         )
 
     async def _resolve_thread_owner(self, thread_id: str | None) -> str | None:

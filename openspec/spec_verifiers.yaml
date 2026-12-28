@@ -713,3 +713,41 @@ mappings:
       两份登记表不同步的实例之一。现补上，L0_MAP 与 yaml 就此对齐这一条。
       ⚠️ pytest_collects 只证明收集到 3 条，不证明它们现在是绿的。
 
+
+  # ═══════════════════ result-invariants 基线（归档 2026-12-28 新增 2 条）═══════════════════
+  #
+  # 为什么这两条登记为 MAPPED 而不是 UNMAPPED：
+  #   `tests/test_result_invariants.py` 有 12 条可跑的判据，覆盖了两条需求的
+  #   行为面（三条不变量 3/3 → 现 2/2 的命中与边界、入口不抛异常的反证、
+  #   真实 C02 样本的命中回归）。登记成 UNMAPPED 会把它算进「真欠账」，
+  #   而它并不欠——判据是写好的、能跑的、会红的。
+  #
+  # ⚠️ 但要说清 pytest_collects 的边界（见本文件头部读法）：
+  #   它只 --collect-only，**不执行**。这两条需求里「命中的透传不改 outcome」
+  #   （审计 outcome 不动 / 评测不进退出码）目前**没有专门用例**——那部分
+  #   只有 file_contains 级证据。真正跑一遍门禁看 exit code 的验证仍缺，
+  #   与 `eval-contract#门禁` 记的是同一个缺口。
+
+  "result-invariants#结果层不变量只标记不阻断":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_result_invariants.py
+    note: >-
+      12 条用例对应的行为面：I1 真实 C02 样本必须命中（核心验收，用逐字原文）、
+      I1 已知误报场景命中但文案写「疑似」、I1 四个边界（多行 / 无窗口 /
+      无 GROUP BY / 排名类窗口）、I3 三个边界、入口不短路、入口绝不抛异常
+      （反证：全打洞成 raise 仍须返回 []）、I2 已删除的守护。
+      ⚠️ 只证明收集到用例，不证明现在全绿。
+      ⚠️ 需求里「不改 result 帧内容」这一半没有专门断言——它靠
+      execute_sql 的代码结构保证，删掉 result 帧的写法没有测试会红。
+
+  "result-invariants#结果层命中的透传不改 outcome":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_result_invariants.py
+    note: >-
+      共用同一批用例：`check_result_invariants` 只返回 findings 列表、
+      不修改传入的 rows（dataclass frozen + 纯函数），这是「不改数据」的结构基础。
+      ⚠️ **本条的证据强度弱于上一条**，须明确：审计里 `outcome` 不被改、
+      评测里 `result_warnings` 不进 exit code，这两点**没有专门用例**。
+      现有 12 条里没有一条跑 QueryService 或 run_eval 去断言 outcome / 退出码。
+      缺口与 `eval-contract#门禁`（三条退出码全无测试）是同一个——
+      补的时候应一起补，别只补一条。

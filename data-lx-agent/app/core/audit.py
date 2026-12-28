@@ -36,6 +36,7 @@ def audit(
     thread_id: str | None = None,
     thread_owner: str | None = None,
     previous_owner: str | None = None,
+    result_warnings: list[dict] | None = None,
 ) -> None:
     """输出一条单行 JSON 审计记录。
 
@@ -50,6 +51,11 @@ def audit(
     归属（原本无主时为 None）。注意这三个字段**不构成合规级证据**：
     执行者由调用方自报，且日志不落库、可被篡改。判断标准与升级触发条件见
     openspec/changes/session-ownership/design.md §7。
+
+    result-invariants 新增 result_warnings：结果层不变量（result_invariants.py）
+    命中的清单，元素是 {"code","message","evidence"}。**它只是附带信息，
+    不参与 outcome 判定**——命中的可能是「单分组占比恰为 100%」这种合法答案，
+    把 outcome 改成 suspicious 会让合法查询在审计里显形为异常。
     """
     try:
         record = {
@@ -64,6 +70,9 @@ def audit(
             "thread_id": thread_id,
             "thread_owner": thread_owner,
             "previous_owner": previous_owner,
+            # 未命中时写 None 而不是省略键：采集端不必区分「没这个字段」和
+            # 「字段为空」，按列取用即可。
+            "result_warnings": result_warnings or None,
         }
         logger.info(AUDIT_PREFIX + json.dumps(record, ensure_ascii=False))
     except Exception as e:  # noqa: BLE001

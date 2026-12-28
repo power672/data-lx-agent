@@ -102,6 +102,12 @@ class DataAgentState(TypedDict):
     analysis_intent: Optional[str]              # 分析意图：None | 'contribution'（M4 第 3 步）| 'anomaly'（M4 第 4 步）| 'outlier'（M4 第 5 步）
                                                 # 'contribution' 时 sql 由 plan_analysis 的固定模板
                                                 # 产出，不经 generate_sql、不调用 LLM
+    result_warnings: NotRequired[Optional[list[dict]]]  # 结果层不变量的命中（result-invariants），
+                                                # 元素是 {"code","message","evidence"}。
+                                                # **只作附带信息，不阻断、不改 outcome**——
+                                                # 命中的可能是「单组占比 100%」这种合法答案。
+                                                # NotRequired：只有 execute_sql 显式给值，
+                                                # 测试/脚本里的最小 state 不必补。
 
 
 def format_chat_history(chat_history: list[dict]) -> str:
