@@ -1202,6 +1202,39 @@ def _rounds_label(rec):
     return f' ({n_pass}/{runs})'
 
 
+def _print_capability_report(records, runs=1):
+    """打两个通过口径：`pass@k`（多数投票）与 `pass^k`（每条每轮全过）。
+
+    为什么两个都要打（2026-12-29）：
+    历史 5 份 `--runs 3` 里，`pass@k` 口径是 3/5 = 60%，而 `pass^k` 是 **0/5 = 0%**。
+    只报前者会让人以为「都过了」——实际「每条每轮全过」从未有一次达成。
+    而 `retrieval-contract:65` 要求的正是后者。把它藏起来，等于让
+    「契约不可达」这件事从视野里消失（2026-12-24 ~ 12-29 就是这样）。
+    所以：**即使 `pass^k = 0` 也照打**，一个数都不许省。
+
+    它只报告，不进退出码——能力目标与门禁判据是两件事，见
+    `eval-contract/spec.md` 的「门禁」Requirement。
+    """
+    guard = [r for r in records if not r.get('known_fail')]
+    total = len(guard)
+    if not total:
+        return
+
+    pass_at_k = sum(1 for r in guard if r['passed'])
+    pass_caret_k = sum(1 for r in guard if r.get('round_marks') and all(r['round_marks']))
+    need = math.ceil(runs / 2)
+
+    print()
+    print(f'[REPORT] pass@{runs} = {pass_at_k}/{total}'
+          f'（多数投票：{runs} 轮中 ≥{need} 轮通过）')
+    print(f'[REPORT] pass^{runs} = {pass_caret_k}/{total}（每条每轮全过）')
+
+    if runs > 1 and pass_caret_k == 0:
+        # 只在这一种情形下加警告：多轮且一条都没全过。
+        # 单轮时 pass^k == pass@k，谈不上「未达成」；多轮但非 0 时也不必每次都敲。
+        print(f'⚠️ 契约要求「每轮全过」，当前达成 {pass_caret_k}/{total}')
+
+
 def _print_report(records):
     guard = [r for r in records if not r.get('known_fail')]
     known = [r for r in records if r.get('known_fail')]
@@ -1283,12 +1316,23 @@ def _print_report(records):
             f'（写库失败不影响 SSE，但 N>0 说明这一轮的会话是空的）'
         )
 
+    _print_capability_report(records, runs=runs)
+
+    _guard = [r for r in records if not r.get('known_fail')]
+    pass_at_k = sum(1 for r in _guard if r['passed'])
+    pass_caret_k = sum(1 for r in _guard if r.get('round_marks') and all(r['round_marks']))
+
     out = {
         'run_at': datetime.now().isoformat(),
         'runs': runs,
         'total': total,
         'passed': passed,
         'accuracy': round(accuracy, 4),
+        # 两个能力口径（2026-12-29）。落 JSON 是为了让「和上一次比」能拿得到数，
+        # 而不只是终端里闪过一行。`pass@k=多数投票`、`pass^k=每条每轮全过`。
+        # ⚠️ 两者都**不进退出码**，见 `eval-contract/spec.md`「门禁」Requirement。
+        'pass_at_k': pass_at_k,
+        'pass_caret_k': pass_caret_k,
         'flaky_count': len(flaky),
         'known_fail_total': len(known),
         'known_fail_passed': sum(1 for r in known if r['passed']),
