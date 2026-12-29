@@ -355,7 +355,7 @@ C02 是分母位置错，C27 是分母写死——同属「不遵守指标口径
   「模型写错了算术而 prompt 约束没拦住」时。**两条任一成立就该做。**
   若要做，理由应是「防那 10 个未覆盖的指标」而非「修 C26」。
 
-- [x] **E5 · 量一次现在的全绿率** —— 半天 ✅ eval-session-lifecycle + llm-node-timeouts + eval-contract-capability-vs-gate（归档 2026-12-29）
+- [x] **E5 · 量一次现在的全绿率** —— 半天 ✅ eval-session-lifecycle + llm-node-timeouts + eval-contract-capability-vs-gate（归档 2026-12-29 `0abbb21`）
   **它不是「重定基线」，是回答一个现在完全未知的问题：**
   2026-12-28 统计历史全量 19 次里只有 8 次全绿 = **42%**，
   那是 E1~E3''' 一切的起点。
