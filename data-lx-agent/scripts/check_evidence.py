@@ -146,14 +146,143 @@ def eval_file_contains(check: dict) -> tuple[bool, str]:
     return False, f"不含 '{needle}': {path}"
 
 
+def _parse_collected_nodes(output: str) -> list[str]:
+    """从 `pytest --collect-only -q` 的输出里抠出节点 ID 列表。
+
+    `-q` 的输出形如（每行一个节点，行首是相对 rootdir 的文件路径）：
+
+        tests/test_sql_guard.py::test_allows_readonly[SELECT SUM(x) FROM t]
+        tests/test_sql_guard.py::test_rejects[]
+        tests/test_cls.py::TestK::test_a[1]
+
+    解析时**不依赖行首的文件路径前缀**——collect 输出的是相对 rootdir 的路径，
+    而 mapping 里写的是仓库相对路径（`data-lx-agent/tests/...`），两者对不上是常态，
+    强行比对只会制造假 BROKEN。文件段只用于「用户显式给了 path::name 时」的宽松后缀校验。
+
+    非节点行（`=` 分隔线、空行、`N tests collected in ...`、`no tests ran`）一律跳过。
+    """
+    nodes: list[str] = []
+    for raw in output.splitlines():
+        line = raw.strip()
+        if not line or "::" not in line:
+            continue
+        if line.startswith("=") or " tests collected" in line or "no tests ran" in line:
+            continue
+        nodes.append(line)
+    return nodes
+
+
+def _tail_match(short: str, long: str) -> bool:
+    """`short` 是否是 `long` 的路径后缀（按段比对，统一分隔符）。
+
+    用于 `path::node` 里的 path 段：用户可能写 `tests/test_x.py`，
+    也可能写 `data-lx-agent/tests/test_x.py`，都该命中。
+
+    `./` 前缀与重复斜杠先折掉（`./a/b.py` 与 `a/b.py` 是同一条路径）；
+    `..` **不折**——它意味着「跳出当前段」，按后缀比对已无法表达，
+    直接判不匹配（宁可报「不一致」让人看一眼，也不猜它想指哪）。
+    """
+    def _segs(s: str) -> list[str]:
+        return [seg for seg in s.replace("\\", "/").split("/") if seg and seg != "."]
+
+    a = _segs(short)
+    b = _segs(long)
+    if ".." in a or ".." in b:
+        return False
+    if not a or len(a) > len(b):
+        return False
+    return a == b[-len(a):]
+
+
+def _node_matches(collected_node: str, wanted: str) -> bool:
+    """收集到的节点是否就是 `wanted` 这一条。
+
+    匹配规则（`wanted` 只给测试函数名时）：
+      取收集节点的**最后一段**（`::` 之后），去掉 parametrize 的 `[...]` 后
+      与 `wanted` 逐字相等。
+    于是三种形态都算命中——**parametrize 展开要算命中**，这是本变更的关键：
+      `tests/x.py::test_rejects[SELECT 1; DROP...]` → base `test_rejects` ✓
+      `tests/x.py::test_rejects[]`                  → base `test_rejects` ✓
+      `tests/x.py::TestK::test_a[1]`                → base `test_a`       ✓
+    """
+    last = collected_node.split("::")[-1]
+    base = last.split("[", 1)[0]
+    return base == wanted
+
+
+def _split_node_id(spec: str) -> tuple[str | None, str]:
+    """把用户写的 node_id 拆成 (path 段 or None, 测试名段)。
+
+    ⚠️ 不能用 `rsplit('::', 1)`：类方法的节点 ID 是
+    `path::TestK::test_a`，rsplit 会把 `path::TestK` 当成 path 段。
+    文件路径本身不含 `::`，所以以**第一个** `::` 为界，最后一段留作测试名段。
+    """
+    parts = spec.split("::")
+    if len(parts) < 2:
+        return None, spec
+    return (parts[0] or None), parts[-1]
+
+
 def eval_pytest_collects(check: dict) -> tuple[bool, str]:
-    """只收集不执行：确认目标文件/目录里有可收集的测试。"""
+    """只收集不执行：确认目标文件/目录里有可收集的测试。
+
+    三个字段，后两个**可选**，都不填时行为与加它们之前逐字一致：
+
+      path      必填，要收集的文件/目录
+      min_tests 可选，断言「收集到 ≥ N 个测试」
+      node_ids  可选，逐个断言这些节点存在于收集结果里
+                （元素可为 `test_x` 或 `path::test_x`）
+
+    为什么要有这两个字段（2026-12-29 实数统计）：67 条已登记映射里
+    `pytest_collects` 类 18 条，其中 12 条（66.7%）指向被多条共享的文件，
+    而「收集数 > 0」这个判据对共享文件是**共享的一份弱证明**——
+    删掉其中任一条测试，几条映射照样全 PASS。`min_tests` 治「不锁条数」，
+    `node_ids` 治「不锁哪一条」。
+    """
     path = check.get("path")
     if not path:
         return False, "缺少 path"
     p = _resolve(path)
     if not p.exists():
         return False, f"不存在: {path}"
+
+    # ── 字段校验：写错类型要报配置错，不能当成「没填」静默降级 ──
+    #
+    # `min_tests: N` —— 断言「该文件收集到 ≥ N 个测试」。
+    #
+    # 它治的是「不锁条数」：`path` 上只压一条映射时，删掉该文件里任意一条测试，
+    # 「收集数 > 0」照样成立，映射照样 PASS。填了 min_tests 才会红。
+    #
+    # ⚠️ 用它之前先想清楚它的**固有代价**，这是它至今一条配置都没用上的原因：
+    #   · 是「≥」不是「=」，所以**合法新增**测试不用改它（这是对的方向）；
+    #   · 但**合法删除**一个不再需要的测试，它会假 BROKEN——
+    #     一条「清理死代码」的提交会让某个基线需求突然变红，而那条需求
+    #     其实一点没退化。这个误报没有自动区分手段。
+    # 故写 min_tests 时必须在 note 里说明「为什么是这个数」，
+    # 否则下一个人看到 BROKEN 只会以为是测试丢了，删掉 min_tests 了事——
+    # 那等于把刚加上的判据又拆了，且没人会记得曾经有过。
+    #
+    # 优先用 `node_ids`：它点名「哪一条」，天然免疫「合法删别的测试」，
+    # 只在被点名的那个测试消失时才红，不会误报。两者可同时给（都要成立）。
+    min_tests = check.get("min_tests")
+    if min_tests is not None:
+        # bool 是 int 的子类，`min_tests: true` 会被当成 1，这里显式排除。
+        # 不排的话一个手滑就把「至少 N 条」降级成「至少 1 条」——比不填还危险：
+        # 不填时判据是「> 0」，写 true 之后判据是「≥ 1」，两者等价却看起来更严格。
+        if isinstance(min_tests, bool) or not isinstance(min_tests, int):
+            return False, f"min_tests 应为整数，实际是 {type(min_tests).__name__}"
+        if min_tests < 0:
+            return False, f"min_tests 不能为负: {min_tests}"
+
+    # `node_ids: [test_x | path::test_x, ...]` —— 逐个断言节点存在于收集结果里。
+    # 它同时治「不支持节点 ID」与「多条映射共享一个文件时证据强度共享」：
+    # 5 条映射压在同一个文件上时，删掉其中一条只会让**点名它的那条**红。
+    node_ids = check.get("node_ids")
+    if node_ids is not None:
+        if not isinstance(node_ids, list) or not all(
+            isinstance(x, str) and x.strip() for x in node_ids
+        ):
+            return False, "node_ids 应为非空字符串列表"
 
     import subprocess
 
@@ -187,8 +316,43 @@ def eval_pytest_collects(check: dict) -> tuple[bool, str]:
         return False, f"收集失败: {tail}"
     m = re.search(r"(\d+) tests? collected", out)
     if not m or int(m.group(1)) == 0:
+        # 给了 node_ids 时，「0 个测试」等价于「第一条 node_id 就不在」——
+        # 报后者对读者更有用（它直接指出缺的是哪一条）。
+        if node_ids:
+            first = node_ids[0]
+            return False, f"{first} 未在收集结果中找到（该文件收集到 0 项）"
         return False, "收集到 0 个测试"
-    return True, f"收集到 {m.group(1)} 个测试"
+
+    total = int(m.group(1))
+    base_msg = f"收集到 {total} 个测试"
+
+    if min_tests is not None and total < min_tests:
+        return False, f"{base_msg}，少于 min_tests={min_tests}（差了 {min_tests - total} 条）"
+
+    if node_ids:
+        collected = _parse_collected_nodes(out)
+        for spec in node_ids:
+            want_path, name = _split_node_id(spec.strip())
+            if want_path is not None:
+                # 用户显式给了 path 段：先宽松校验它确实指向本次收集的文件
+                if not _tail_match(want_path, str(p)) and not _tail_match(
+                    want_path, path
+                ):
+                    return False, (
+                        f"{spec} 的 path 段与 check 的 path 不一致："
+                        f"{want_path} vs {path}"
+                    )
+            if not any(_node_matches(node, name) for node in collected):
+                return False, (
+                    f"{spec} 未在收集结果中找到（该文件收集到 {total} 项）"
+                )
+        return True, f"{base_msg}；node_ids {len(node_ids)}/{len(node_ids)} 命中"
+
+    if min_tests is not None:
+        return True, f"{base_msg}（≥ min_tests={min_tests}）"
+
+    return True, base_msg
+
 
 
 def eval_no_machine_check(check: dict) -> tuple[bool, str]:

@@ -207,6 +207,8 @@ mappings:
       6 条用例：单层 / 子查询 / CTE / 已有 org 条件 / 大集合切换 / store_ids 为空。
       与「行级注入规则」共用同一文件——一条测试确实可以同时验证
       「谓词存在」与「谓词注入位置对」，这不是两条独立证据。
+      ⚠️ note 未点名测试函数，未回填 node_ids；补时先确认是哪几条。
+      （2026-12-29 加 node_ids 字段时按此规则跳过，不猜。）
 
   "org-scope-auth#列级：投影裁剪 [L1]":
     check: no_machine_check
@@ -285,6 +287,7 @@ mappings:
       同一条测试确实同时验证「谓词存在」与「注入到最内层 SELECT」，
       需读者知道这不是两条独立证据。
       基线里的 LITERAL_LIMIT=1000 大集合切换、CTE/子查询注入都在此覆盖。
+      ⚠️ note 未点名测试函数，未回填 node_ids；补时先确认是哪几条。
 
   "org-scope-auth#致命错误不可被覆盖":
     check: pytest_collects
@@ -570,6 +573,74 @@ mappings:
       NOT IN 会漏掉 NULL：若某表 role 为 NULL，本查询不把它算作越界。
       实测 role 全非空，故当前不构成缺口——但换库后要重新确认这一点。
 
+  # ── metric-formula-to-agent 新增的 4 条（2026-12-29 登记）──
+  #
+  # 前三条是干净的直接断言，path 都指向同一个文件（12 条测试按能力分段：
+  # payload / state / prompt 渲染），`pytest_collects` 只收整个文件。
+  # 第四条是**重复登记**，见它自己的 reason——不要误以为它是新约束。
+
+  "metric-governance#结构化口径进入检索 payload":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_metric_formula_to_agent.py
+    note: >-
+      3 条直接断言：payload 与传入同一字符串 / None 与 "" 与 "   " 三种空
+      均不写键 / payload 键集合恰 6 个（5 旧 + formula）。
+      覆盖「非空白才写」与「键集不变」两条，含正例与三类反例。
+      ⚠️ pytest_collects 原先只断言「收集数 > 0」，**不锁条数**——删掉其中一条
+      这条照样 PASS。**2026-12-29 起 check_evidence.py 已支持 `min_tests` 与
+      `node_ids`**（见 `pytest-collects-granularity`），本条未回填。
+      ⚠️ **与另两条 MAPPED 共享同一个测试文件**：三条的 path 都指向
+      `test_metric_formula_to_agent.py`。**故三条的证据强度相等，并不各自独立**——
+      文件里删掉某一条测试，三条映射都照样 PASS。
+      ⚠️ note 未点名测试函数（只写了「3 条直接断言」及其行为），
+      未回填 node_ids；补时先确认是哪几条，不要从断言描述反推。
+
+  "metric-governance#口径的向后兼容透传":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_metric_formula_to_agent.py
+    note: >-
+      3 条直接断言：无 formula 键的旧 payload 不 KeyError /
+      payload → state 逐字相同 / payload 里空串时 state 也无该键。
+      「旧 payload 不抛」正是 `NotRequired` 存在的理由——本键后加，
+      任何「改了代码但没重建知识库」的实例都会走到这条路径，KeyError 会让
+      整条问数链路 500。
+      ⚠️ 同上：不锁条数；`min_tests` / `node_ids` 已支持（2026-12-29），本条未回填。
+      ⚠️ **与另两条 MAPPED 共享同一个测试文件**：三条的 path 都指向
+      `test_metric_formula_to_agent.py`。**故三条的证据强度相等，并不各自独立**——
+      文件里删掉某一条测试，三条映射都照样 PASS。
+      ⚠️ note 未点名测试函数（只写了「3 条直接断言」及其行为），
+      未回填 node_ids；补时先确认是哪几条，不要从断言描述反推。
+
+  "metric-governance#prompt 中的口径呈现":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_metric_formula_to_agent.py
+    note: >-
+      6 条直接断言：三类行的正例 / 无 formula 时无「口径」行且无 None /
+      天数警告对坪效触发 / 对 AOV·连带率·渗透率不触发 /
+      对 ytd（有 date 无 COUNT）不触发 / 空指标列表不渲染 None。
+      **「不该挂警告」的反例是这一条的主体**——24 条里只有 2 条按天数算分母，
+      若判据只看 `COUNT(DISTINCT`，7 条都会挂，模型会把它当模板噪音忽略。
+      ⚠️ 同上：不锁条数；`min_tests` / `node_ids` 已支持（2026-12-29），本条未回填。
+      ⚠️ **与另两条 MAPPED 共享同一个测试文件**：三条的 path 都指向
+      `test_metric_formula_to_agent.py`。**故三条的证据强度相等，并不各自独立**——
+      文件里删掉某一条测试，三条映射都照样 PASS。
+      ⚠️ note 未点名测试函数（只写了「6 条直接断言」及其行为），
+      未回填 node_ids；补时先确认是哪几条，不要从断言描述反推。
+
+  "metric-governance#不在提示词与代码中新增口径知识":
+    check: no_machine_check
+    reason: >-
+      本条与 metric-governance#唯一来源 [L0] 的禁止表第一、二行重复，
+      Scenario 亦同构（本条自己也注「对应唯一来源 [L0]」）。
+      故与那条共用同一缺口：真正的机械判据需「全仓 grep 公式字面」，
+      现有五种 check 类型（sql / file_exists / file_contains /
+      pytest_collects / no_machine_check）里前四种都表达不了「不存在」。
+      补判据需新增 check 类型 repo_grep_absent，属工具变更，见 roadmap/11。
+      现状核验（2026-12-29 只读 grep）：generate_sql.prompt 除第 31 行
+      通用规则句外无公式；app/ 下无硬编码指标公式；
+      conf/ 下除 meta_config_chain.yaml 外无公式。**事实干净，但无守卫。**
+    owner: 指标治理负责人
+
   # ═══════════════════ retrieval-contract（5 条）═══════════════════
   #
   # ⚠️ 「三路召回参数」「三路缺一不可」「融合规则」**本次刻意不补**，留 UNMAPPED：
@@ -612,10 +683,18 @@ mappings:
   "sql-security#四道防线（纵深防御） [L0]":
     check: pytest_collects
     path: data-lx-agent/tests/test_sql_guard.py
+    node_ids:
+      - test_rejects
+      - test_cartesian_rejects
+      - test_dangerous_function_rejected
     note: >-
-      19 条用例（含 param 展开），覆盖第一道（只读白名单，test_rejects 的
-      5 个形态含多语句/嵌套写/INTO OUTFILE）与第四道的静态部分
-      （笛卡尔积 test_cartesian_rejects、危险函数 test_dangerous_function_rejected）。
+      ⚠️ 已从「只验文件有测试」升级为「逐个节点断言存在」（2026-12-29）。
+      原局限：与同 section 另 4 条映射共享同一文件（`pytest_collects` 只断言
+      「收集数 > 0」），删掉任一条测试、5 条映射都照样 PASS，证据强度不独立。
+      现只点名本条 note 真正点过的 3 个函数：
+      第一道（只读白名单）→ `test_rejects` 的 5 个参数化形态；
+      第四道的静态部分 → `test_cartesian_rejects`、`test_dangerous_function_rejected`。
+      该文件共 19 条用例（含 param 展开）。
       ⚠️ 不覆盖四道防线「按顺序」这件事：没有测试断言第一道在第二道之前跑。
       第二道（EXPLAIN）需真库，第三道（只读账号）是数据库权限，
       两者在本文件里都没有证据。
@@ -633,10 +712,13 @@ mappings:
   "sql-security#拦截对象（命中即拒绝，绝不允许执行）":
     check: pytest_collects
     path: data-lx-agent/tests/test_sql_guard.py
+    node_ids:
+      - test_rejects
     note: >-
-      test_rejects 的 5 个参数化形态直接对应基线「命中文档列的一切写操作」：
+      ⚠️ 已从「只验文件有测试」升级为「逐个节点断言存在」（2026-12-29）。
+      原局限：与同 section 另 4 条映射共享同一文件，证据强度不独立。
+      `test_rejects` 的 5 个参数化形态直接对应基线「命中文档列的一切写操作」：
       分号多语句、WITH 里嵌 DELETE、INTO OUTFILE、DROP TABLE、空串。
-      与「四道防线」共用同一文件（19 条），不是两条独立证据。
       ⚠️ 不覆盖：基线正文列举的 INSERT / UPDATE / TRUNCATE / ALTER / CREATE /
       GRANT / REPLACE 里，只有 DELETE / DROP 被显式喂进测试，其余靠
       「非 SELECT/WITH 一律拒」的白名单逻辑兜住——逻辑正确，但没有逐项用例。
@@ -663,10 +745,15 @@ mappings:
   "sql-security#AST 静态校验":
     check: pytest_collects
     path: data-lx-agent/tests/test_sql_guard.py
+    node_ids:
+      - test_rejects
+      - test_allows_readonly
     note: >-
-      这是基线里覆盖最好的需求：test_rejects 的 5 个形态逐一对应 4 个 Scenario
+      ⚠️ 已从「只验文件有测试」升级为「逐个节点断言存在」（2026-12-29）。
+      原局限：与同 section 另 4 条映射共享同一文件，证据强度不独立。
+      这是基线里覆盖最好的需求：`test_rejects` 的 5 个形态逐一对应 4 个 Scenario
       ——嵌套写（WITH t AS (DELETE ...)）、多语句（分号分隔）、解析失败即拒
-      （INTO OUTFILE）、合法只读不被误拦（test_allows_readonly 3 个正例含
+      （INTO OUTFILE）、合法只读不被误拦（`test_allows_readonly` 3 个正例含
       (SELECT 1) UNION (SELECT 2)）。实现走 sqlglot AST（sql_guard.py:71
       parse_sql + :100 assert_readonly），不是前缀匹配。
       ⚠️ 不覆盖「返回可读原因」：测试只断言抛 GuardError，不看 message 内容。
@@ -674,17 +761,28 @@ mappings:
   "sql-security#行数上限":
     check: pytest_collects
     path: data-lx-agent/tests/test_sql_guard.py
+    node_ids:
+      - test_ensure_limit_appends_for_detail
+      - test_ensure_limit_keeps_pure_aggregate
+      - test_ensure_limit_appends_for_group_by
     note: >-
-      三条用例精确对应两个 Scenario：test_ensure_limit_appends_for_detail
-      （无 LIMIT 的明细 → 追加 1000）、test_ensure_limit_keeps_pure_aggregate
-      （纯聚合不追加）、test_ensure_limit_appends_for_group_by
+      ⚠️ 已从「只验文件有测试」升级为「逐个节点断言存在」（2026-12-29）。
+      原局限：与同 section 另 4 条映射共享同一文件，证据强度不独立。
+      三条用例精确对应两个 Scenario：`test_ensure_limit_appends_for_detail`
+      （无 LIMIT 的明细 → 追加 1000）、`test_ensure_limit_keeps_pure_aggregate`
+      （纯聚合不追加）、`test_ensure_limit_appends_for_group_by`
       （有 GROUP BY 按明细处理）。实现 sql_guard.py:169 ensure_limit(cap=1000)。
 
   "sql-security#笛卡尔积拦截":
     check: pytest_collects
     path: data-lx-agent/tests/test_sql_guard.py
+    node_ids:
+      - test_cartesian_allows_join_with_on
+      - test_cartesian_rejects
     note: >-
-      test_cartesian_allows_join_with_on（正例）+ test_cartesian_rejects
+      ⚠️ 已从「只验文件有测试」升级为「逐个节点断言存在」（2026-12-29）。
+      原局限：与同 section 另 4 条映射共享同一文件，证据强度不独立。
+      `test_cartesian_allows_join_with_on`（正例）+ `test_cartesian_rejects`
       （参数化，含 JOIN 缺 ON 与 FROM a, b 逗号隐式连接）。
       实现 sql_guard.py:135 assert_no_cartesian，CROSS JOIN 也 fail-closed 拒。
 
@@ -739,6 +837,8 @@ mappings:
       ⚠️ 只证明收集到用例，不证明现在全绿。
       ⚠️ 需求里「不改 result 帧内容」这一半没有专门断言——它靠
       execute_sql 的代码结构保证，删掉 result 帧的写法没有测试会红。
+      ⚠️ note 未点名测试函数（只按行为面描述），未回填 node_ids；
+      补时先确认是哪几条，不要从行为描述反推。
 
   "result-invariants#结果层命中的透传不改 outcome":
     check: pytest_collects
@@ -751,3 +851,4 @@ mappings:
       现有 12 条里没有一条跑 QueryService 或 run_eval 去断言 outcome / 退出码。
       缺口与 `eval-contract#门禁`（三条退出码全无测试）是同一个——
       补的时候应一起补，别只补一条。
+      ⚠️ note 未点名测试函数，未回填 node_ids；补时先确认是哪几条。
