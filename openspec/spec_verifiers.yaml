@@ -670,13 +670,70 @@ mappings:
       这是对回答口径的约束，只在用户问到时才可观测，无法机械断言。
     owner: 召回链路负责人
 
-  # ═══════════════════ semantic-slots（3 条，全部 B 档）═══════════════════
-  # 3 条全在 B 档（本次不补，保持 UNMAPPED）：
-  #   组织范围解析（detect_org，5 个 Scenario）、相对时间解析（detect_time，4 个
-  #   Scenario）、节点契约一致。前两个是**纯函数、零单测**——最容易测却没测，
-  #   是最该尽快补的欠账，见 roadmap/11 待升级项。
-  # 刻意**不**在这里写占位条目：写了会变成「有映射」，反而抹掉欠账的可见性。
-  # 这正是三态化要守住的一条线——UNMAPPED 必须能表示「真欠账」。
+  # ═══════════════════ semantic-slots（3 条）═══════════════════
+  # 2026-12-29 变更：前两条由 UNMAPPED 改 MAPPED（`t1-semantic-slots-tests`）。
+  # 现状：2 条 MAPPED + 1 条 UNMAPPED（「节点契约一致」仍无人认领）。
+  #
+  # 「组织范围解析」「相对时间解析」原为 B 档真欠账。补测时同时发现两处
+  # 文档层面的问题，已在本变更内一并修掉（见 proposal 的「为什么要改 spec」）：
+  #   ① 原 Scenario「组织优先于门店」描述了一个**不存在的行为**——`detect_org`
+  #      的候选集只来自 `dim_org`，从不查 `dim_store`，「优先」是空条件。
+  #      已按真实行为重写正文（标题因 openspec 2.2.0 禁止 Scenario 改名而无法改）。
+  #      ⚠️ 待升级项：`openspec` 的 MODIFIED 不允许 Scenario 改名，见 roadmap/11。
+  #   ② 全仓文档把 `parse_time` 写成了 `detect_time`（该函数不存在）。
+  #      已改 `roadmap/11` / 本文件 / `TEMP-work-plan.md`；`archive/` 未动。
+  #
+  # 「节点契约一致」仍留 UNMAPPED：它校验 manifest 与 add_node 的一致性，
+  # 与本变更的两个纯函数无关，是独立欠账。
+
+  "semantic-slots#组织范围解析":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_semantic_slots_scenarios.py
+    node_ids:
+      - test_scenario_大区
+      - test_scenario_省区
+      - test_scenario_城市
+      - test_scenario_组织优先于门店
+      - test_scenario_组织未识别
+      - test_同名组织跨level取level小者_上海
+      - test_多组织只解析第一个_华东华南
+    note: >-
+      5 个 Scenario 1:1 对应 + 2 条真实行为。
+      Scenario 层：大区 / 省区 / 城市 / 组织优先于门店（正文已按真实行为重写：
+      门店不在候选集里，不是「优先级更低」）/ 未识别。
+      真实行为层（spec 未写，故单独用不叫 scenario 的函数名）：
+      ① `上海` 同时是 level 3 省区与 level 4 城市 → 取 level 小者（省区），
+      用户可观测的口径差异，spec 三个例子全是不重名的，管不到它；
+      ② `华东和华南的对比` 只解析出华东，华南被静默丢弃（`detect_org` 命中即
+      return，签名只返回单值）。两条都已在 roadmap/11 登记为待升级项。
+      ⚠️ 组织树来自 `tests/fixtures/dim_org_l2_l4.json`——2026-12-29 从
+      `dw.dim_org` dump 的 45 行真实数据（`WHERE level BETWEEN 2 AND 4
+      ORDER BY level, org_id`），非手写。手写会让测试与断言出自同一只手。
+      ⚠️ 不覆盖节点层：`resolve_org` 的辖域交集检查（`check_scope_overlap`
+      与 `SCOPE_DENY_MESSAGE`）属 `org-scope-auth`，不在本条范围。
+
+  "semantic-slots#相对时间解析":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_semantic_slots_scenarios.py
+    node_ids:
+      - test_scenario_上周
+      - test_scenario_本月
+      - test_scenario_年初至今
+      - test_scenario_时间未识别
+      - test_上个月不是上月_词表不含上个月
+    note: >-
+      4 个 Scenario 1:1 对应 + 1 条负向边界。
+      Scenario 层：上周 / 本月 / 年初至今（「今年」与「年初至今」两个词都测）/
+      未识别。as_of 统一取 20261209（周三），与 spec 的 GIVEN 逐字一致——
+      注意因此「上周」是 ISO 2026-W49 而非 W50。
+      负向边界：`上个月` 不识别（词表是精确匹配的 `上月`），
+      且带 `上月` 的正向对照，否则「整个词表被删空」时那条断言也会通过。
+      ⚠️ 与 `test_resolve_time_compare.py` 的分工：那 7 条测 12-18 加的
+      **双窗口**（`11 月比 10 月` / `本周比上周` / 占比不误判为对比），
+      本需求 4 个 Scenario 一条都不在其中。两者不重叠，不是重复登记。
+      ⚠️ 不覆盖 `as_of` 的来源：生产路径上 `state["as_of"]` 恒为 None，
+      `_coerce_as_of` 落到 `date.today()`，「本月」的终点随服务器当天变、
+      不可复现。这是已知缺陷，已在 roadmap/11 登记，不在本条范围。
 
   # ═══════════════════ sql-security（9 条）═══════════════════
 

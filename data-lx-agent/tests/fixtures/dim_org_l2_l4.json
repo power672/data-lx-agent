@@ -1,0 +1,317 @@
+[
+  {
+    "org_id": "R01",
+    "org_name": "华东",
+    "org_type": "大区",
+    "level": 2,
+    "path": "/HQ/R01/"
+  },
+  {
+    "org_id": "R02",
+    "org_name": "华南",
+    "org_type": "大区",
+    "level": 2,
+    "path": "/HQ/R02/"
+  },
+  {
+    "org_id": "R03",
+    "org_name": "华中",
+    "org_type": "大区",
+    "level": 2,
+    "path": "/HQ/R03/"
+  },
+  {
+    "org_id": "R04",
+    "org_name": "西南",
+    "org_type": "大区",
+    "level": 2,
+    "path": "/HQ/R04/"
+  },
+  {
+    "org_id": "R05",
+    "org_name": "华北",
+    "org_type": "大区",
+    "level": 2,
+    "path": "/HQ/R05/"
+  },
+  {
+    "org_id": "R01-P01",
+    "org_name": "上海",
+    "org_type": "省区",
+    "level": 3,
+    "path": "/HQ/R01/R01-P01/"
+  },
+  {
+    "org_id": "R01-P02",
+    "org_name": "江苏",
+    "org_type": "省区",
+    "level": 3,
+    "path": "/HQ/R01/R01-P02/"
+  },
+  {
+    "org_id": "R01-P03",
+    "org_name": "浙江",
+    "org_type": "省区",
+    "level": 3,
+    "path": "/HQ/R01/R01-P03/"
+  },
+  {
+    "org_id": "R01-P04",
+    "org_name": "安徽",
+    "org_type": "省区",
+    "level": 3,
+    "path": "/HQ/R01/R01-P04/"
+  },
+  {
+    "org_id": "R02-P05",
+    "org_name": "广东",
+    "org_type": "省区",
+    "level": 3,
+    "path": "/HQ/R02/R02-P05/"
+  },
+  {
+    "org_id": "R02-P06",
+    "org_name": "广西",
+    "org_type": "省区",
+    "level": 3,
+    "path": "/HQ/R02/R02-P06/"
+  },
+  {
+    "org_id": "R03-P07",
+    "org_name": "湖南",
+    "org_type": "省区",
+    "level": 3,
+    "path": "/HQ/R03/R03-P07/"
+  },
+  {
+    "org_id": "R03-P08",
+    "org_name": "湖北",
+    "org_type": "省区",
+    "level": 3,
+    "path": "/HQ/R03/R03-P08/"
+  },
+  {
+    "org_id": "R03-P09",
+    "org_name": "江西",
+    "org_type": "省区",
+    "level": 3,
+    "path": "/HQ/R03/R03-P09/"
+  },
+  {
+    "org_id": "R04-P10",
+    "org_name": "四川",
+    "org_type": "省区",
+    "level": 3,
+    "path": "/HQ/R04/R04-P10/"
+  },
+  {
+    "org_id": "R04-P11",
+    "org_name": "重庆",
+    "org_type": "省区",
+    "level": 3,
+    "path": "/HQ/R04/R04-P11/"
+  },
+  {
+    "org_id": "R04-P12",
+    "org_name": "贵州",
+    "org_type": "省区",
+    "level": 3,
+    "path": "/HQ/R04/R04-P12/"
+  },
+  {
+    "org_id": "R05-P13",
+    "org_name": "北京",
+    "org_type": "省区",
+    "level": 3,
+    "path": "/HQ/R05/R05-P13/"
+  },
+  {
+    "org_id": "R05-P14",
+    "org_name": "天津",
+    "org_type": "省区",
+    "level": 3,
+    "path": "/HQ/R05/R05-P14/"
+  },
+  {
+    "org_id": "R05-P15",
+    "org_name": "河北",
+    "org_type": "省区",
+    "level": 3,
+    "path": "/HQ/R05/R05-P15/"
+  },
+  {
+    "org_id": "R01-P01-上海",
+    "org_name": "上海",
+    "org_type": "城市",
+    "level": 4,
+    "path": "/HQ/R01/R01-P01/R01-P01-上海/"
+  },
+  {
+    "org_id": "R01-P02-南京",
+    "org_name": "南京",
+    "org_type": "城市",
+    "level": 4,
+    "path": "/HQ/R01/R01-P02/R01-P02-南京/"
+  },
+  {
+    "org_id": "R01-P02-无锡",
+    "org_name": "无锡",
+    "org_type": "城市",
+    "level": 4,
+    "path": "/HQ/R01/R01-P02/R01-P02-无锡/"
+  },
+  {
+    "org_id": "R01-P02-苏州",
+    "org_name": "苏州",
+    "org_type": "城市",
+    "level": 4,
+    "path": "/HQ/R01/R01-P02/R01-P02-苏州/"
+  },
+  {
+    "org_id": "R01-P03-宁波",
+    "org_name": "宁波",
+    "org_type": "城市",
+    "level": 4,
+    "path": "/HQ/R01/R01-P03/R01-P03-宁波/"
+  },
+  {
+    "org_id": "R01-P03-杭州",
+    "org_name": "杭州",
+    "org_type": "城市",
+    "level": 4,
+    "path": "/HQ/R01/R01-P03/R01-P03-杭州/"
+  },
+  {
+    "org_id": "R01-P03-温州",
+    "org_name": "温州",
+    "org_type": "城市",
+    "level": 4,
+    "path": "/HQ/R01/R01-P03/R01-P03-温州/"
+  },
+  {
+    "org_id": "R01-P04-合肥",
+    "org_name": "合肥",
+    "org_type": "城市",
+    "level": 4,
+    "path": "/HQ/R01/R01-P04/R01-P04-合肥/"
+  },
+  {
+    "org_id": "R02-P05-东莞",
+    "org_name": "东莞",
+    "org_type": "城市",
+    "level": 4,
+    "path": "/HQ/R02/R02-P05/R02-P05-东莞/"
+  },
+  {
+    "org_id": "R02-P05-佛山",
+    "org_name": "佛山",
+    "org_type": "城市",
+    "level": 4,
+    "path": "/HQ/R02/R02-P05/R02-P05-佛山/"
+  },
+  {
+    "org_id": "R02-P05-广州",
+    "org_name": "广州",
+    "org_type": "城市",
+    "level": 4,
+    "path": "/HQ/R02/R02-P05/R02-P05-广州/"
+  },
+  {
+    "org_id": "R02-P05-深圳",
+    "org_name": "深圳",
+    "org_type": "城市",
+    "level": 4,
+    "path": "/HQ/R02/R02-P05/R02-P05-深圳/"
+  },
+  {
+    "org_id": "R02-P06-南宁",
+    "org_name": "南宁",
+    "org_type": "城市",
+    "level": 4,
+    "path": "/HQ/R02/R02-P06/R02-P06-南宁/"
+  },
+  {
+    "org_id": "R03-P07-株洲",
+    "org_name": "株洲",
+    "org_type": "城市",
+    "level": 4,
+    "path": "/HQ/R03/R03-P07/R03-P07-株洲/"
+  },
+  {
+    "org_id": "R03-P07-长沙",
+    "org_name": "长沙",
+    "org_type": "城市",
+    "level": 4,
+    "path": "/HQ/R03/R03-P07/R03-P07-长沙/"
+  },
+  {
+    "org_id": "R03-P08-宜昌",
+    "org_name": "宜昌",
+    "org_type": "城市",
+    "level": 4,
+    "path": "/HQ/R03/R03-P08/R03-P08-宜昌/"
+  },
+  {
+    "org_id": "R03-P08-武汉",
+    "org_name": "武汉",
+    "org_type": "城市",
+    "level": 4,
+    "path": "/HQ/R03/R03-P08/R03-P08-武汉/"
+  },
+  {
+    "org_id": "R03-P09-南昌",
+    "org_name": "南昌",
+    "org_type": "城市",
+    "level": 4,
+    "path": "/HQ/R03/R03-P09/R03-P09-南昌/"
+  },
+  {
+    "org_id": "R04-P10-成都",
+    "org_name": "成都",
+    "org_type": "城市",
+    "level": 4,
+    "path": "/HQ/R04/R04-P10/R04-P10-成都/"
+  },
+  {
+    "org_id": "R04-P10-绵阳",
+    "org_name": "绵阳",
+    "org_type": "城市",
+    "level": 4,
+    "path": "/HQ/R04/R04-P10/R04-P10-绵阳/"
+  },
+  {
+    "org_id": "R04-P11-重庆",
+    "org_name": "重庆",
+    "org_type": "城市",
+    "level": 4,
+    "path": "/HQ/R04/R04-P11/R04-P11-重庆/"
+  },
+  {
+    "org_id": "R04-P12-贵阳",
+    "org_name": "贵阳",
+    "org_type": "城市",
+    "level": 4,
+    "path": "/HQ/R04/R04-P12/R04-P12-贵阳/"
+  },
+  {
+    "org_id": "R05-P13-北京",
+    "org_name": "北京",
+    "org_type": "城市",
+    "level": 4,
+    "path": "/HQ/R05/R05-P13/R05-P13-北京/"
+  },
+  {
+    "org_id": "R05-P14-天津",
+    "org_name": "天津",
+    "org_type": "城市",
+    "level": 4,
+    "path": "/HQ/R05/R05-P14/R05-P14-天津/"
+  },
+  {
+    "org_id": "R05-P15-石家庄",
+    "org_name": "石家庄",
+    "org_type": "城市",
+    "level": 4,
+    "path": "/HQ/R05/R05-P15/R05-P15-石家庄/"
+  }
+]

@@ -73,7 +73,7 @@ propose（写变更）→ 人工 review → apply（逐任务实现 + 验收）�
 ## 验证命令
 ```powershell
 cd data-lx-agent
-uv run python -m pytest tests/ -q                                       # 守卫单测（345 条）
+uv run python -m pytest tests/ -q                                       # 守卫单测（357 条）
 uv run python scripts/check_contracts.py                                # 契约探针（8 条）
 uv run python scripts/check_contracts.py --self-test                   # 探针自检（5 条 + 覆盖率）
 uv run python scripts/mint_token.py --persona region_east             # 签发开发 token
@@ -131,7 +131,7 @@ data-lx-agent/frontend/  React + Echarts
   单测不调模型，仅评测与冒烟受影响。
 - **规范**：10 份基线（Requirement/Scenario 结构），openspec validate --specs 10 passed
 - **探针**：scripts/check_contracts.py 八条
-- **已归档**：74 个变更，最近为 `pytest-collects-granularity`（`pytest_collects` 从「文件有测试」升级到「哪几条测试」：加可选字段 `min_tests: N` / `node_ids: [test_x | path::test_x]`，parametrize 展开算命中；零 delta。18 条 `pytest_collects` 里 12 条（66.7%）压在共享文件上，已回填 5 条、7 条因 note 未点名函数名而未回填。⚠️ 反证：删一条测试 BROKEN 只有 1 条，改动前是 5 条全绿）、`metric-aware-table-protection`（`filter_table` 补 `{metric_columns}` 让模型看见口径依赖 + 确定性兜底 `apply_table_protection`：受保护表整表恢复、缺列补回；只改一节点内部，图仍 18 节点；C26 1/3 → 3/3、Gate2 33/34 → 34/34。⚠️ **兜底真实链路 23 轮一次没触发**，生效的是 prompt 第 4 条，兜底只有桩验证，见 roadmap/11）、`strip-volatile-numbers`（删掉 prompt 里会漂的具体数字：`sales_per_sqm` description 删 71 字 / `customer_count`「约 100 倍」→「差一到两个数量级」/ prompt 第 6 条与 `_DATE_DENOMINATOR_WARNING` 去数字；零 delta）
+- **已归档**：75 个变更，最近为 `t1-semantic-slots-tests`（`semantic-slots` 两条需求的 Scenario 级验证：9 条 1:1 对应 9 个 Scenario + 3 条真实行为，12 条测试；fixture 是 `dw.dim_org` dump 的 45 行真实数据，不手写。delta 按真实行为重写「组织优先于门店」正文——**门店从来不在候选集里**，原文暗示的「组织 vs 门店优先级比较」不存在。三态 UNMAPPED 8 → 6。⚠️ 标题改不动：openspec 2.2.0 的 `MODIFIED` 禁删禁改名，三条路全堵，详见 roadmap/11）、`pytest-collects-granularity`（`pytest_collects` 从「文件有测试」升级到「哪几条测试」：加可选字段 `min_tests: N` / `node_ids: [test_x | path::test_x]`，parametrize 展开算命中；零 delta。18 条 `pytest_collects` 里 12 条（66.7%）压在共享文件上，已回填 5 条、7 条因 note 未点名函数名而未回填。⚠️ 反证：删一条测试 BROKEN 只有 1 条，改动前是 5 条全绿）、`metric-aware-table-protection`（`filter_table` 补 `{metric_columns}` 让模型看见口径依赖 + 确定性兜底 `apply_table_protection`：受保护表整表恢复、缺列补回；只改一节点内部，图仍 18 节点；C26 1/3 → 3/3、Gate2 33/34 → 34/34。⚠️ **兜底真实链路 23 轮一次没触发**，生效的是 prompt 第 4 条，兜底只有桩验证，见 roadmap/11）、`strip-volatile-numbers`（删掉 prompt 里会漂的具体数字：`sales_per_sqm` description 删 71 字 / `customer_count`「约 100 倍」→「差一到两个数量级」/ prompt 第 6 条与 `_DATE_DENOMINATOR_WARNING` 去数字；零 delta）
 - **进行中**：无
 - **下一步**：见 `openspec/roadmap/11-进度总览.md` 的「剩余工作总览」（唯一排期源）；排期见 `TEMP-work-plan.md`（临时）。
   当前下一项是第 9 项 `scope` 字段：做还是删（暂不处理，有重开条件）。

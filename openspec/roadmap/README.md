@@ -63,7 +63,7 @@
 
 ---
 
-## 二、迭代时间线（74 个归档变更）
+## 二、迭代时间线（75 个归档变更）
 
 ### 阶段一：2026-12-05 · 初建期（16 个）
 
@@ -148,10 +148,11 @@
 `metric-formula-to-agent`（结构化口径到达模型：payload 加 `formula` / `MetricInfoState` 透传 / prompt 渲染「口径：」行 + 天数警告；delta 按新增基线四问落在 `metric-governance`，未新开基线；对照实验证明 A、B 各自有效但都不充分）、
 `strip-volatile-numbers`（删掉 prompt 里会漂的具体数字：`sales_per_sqm` description 删 71 字 / `customer_count`「约 100 倍」→「差一到两个数量级」/ prompt 第 6 条与告警常量去数字；零 delta）、
 `metric-aware-table-protection`（`filter_table` 补 `{metric_columns}` + 确定性兜底 `apply_table_protection`：受保护表整表恢复、缺列补回；只改一节点内部，图仍 18 节点；零 delta。⚠️ 兜底在真实链路 23 轮零触发，生效的是 prompt）、
-`pytest-collects-granularity`（`pytest_collects` 从「文件有测试」升级到「哪几条测试」：加两个可选字段 `min_tests: N` / `node_ids: [test_x | path::test_x]`，parametrize 展开算命中；零 delta，只改工具与映射。67 条映射里 18 条 `pytest_collects`，**12 条（66.7%）压在共享文件上**，已回填 5 条；7 条因 note 未点名函数名而未回填。反证：删掉一条测试，**BROKEN 只有 1 条**，改动前是 5 条全绿）
+`pytest-collects-granularity`（`pytest_collects` 从「文件有测试」升级到「哪几条测试」：加两个可选字段 `min_tests: N` / `node_ids: [test_x | path::test_x]`，parametrize 展开算命中；零 delta，只改工具与映射。67 条映射里 18 条 `pytest_collects`，**12 条（66.7%）压在共享文件上**，已回填 5 条；7 条因 note 未点名函数名而未回填。反证：删掉一条测试，**BROKEN 只有 1 条**，改动前是 5 条全绿）、
+`t1-semantic-slots-tests`（`semantic-slots` 两条需求的 Scenario 级验证：9 条 1:1 对应 9 个 Scenario + 3 条真实行为，12 条测试；fixture 是 `dw.dim_org` dump 的 45 行真实数据。delta 按真实行为重写「组织优先于门店」的正文——**门店从来不在候选集里**，原文暗示的「优先级比较」不存在。三态 UNMAPPED 8 → 6。⚠️ 标题改不动：openspec 2.2.0 禁止 Scenario 改名，见 roadmap/11）
 
-> **交叉校验**：16 + 4 + 4 + 50 = **74**，与 §二 标题的「74 个归档变更」
-> 及 `openspec/changes/archive/` 的实际目录数一致（2026-12-29 实查 = 74）。
+> **交叉校验**：16 + 4 + 4 + 51 = **75**，与 §二 标题的「75 个归档变更」
+> 及 `openspec/changes/archive/` 的实际目录数一致（2026-12-29 实查 = 75）。
 
 ---
 
