@@ -422,6 +422,81 @@ mappings:
       重复建判据只会两次计数。
     owner: 评测与质量负责人
 
+  "eval-contract#工具可信性":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_eval_session_lifecycle.py
+    node_ids:
+      - test_lost_connection_does_not_poison_next_case
+      - test_each_case_gets_own_session_and_rolls_back
+      - test_rollback_failure_does_not_mask_original_error
+      - test_repository_guard_rolls_back_then_reraises
+      - test_repository_guard_passes_normal_flow_through
+    note: >-
+      守「评测工具的缺陷必须被证明能抓住」。5 条函数逐条对应本 Requirement 的
+      五个 Scenario：断连不拖垮后续 / session 以单条用例为界且显式 rollback /
+      rollback 失败不吞掉原始异常 / guard 先 rollback 再原样上抛 /
+      正常流程不被 guard 改变（阳性对照——没有它，一个「永远 raise」的实现
+      也能让前 4 条过）。
+      含 3 次缺陷注入验证（注入后必须变红，已实测）：
+      ① 把 session 改回「全程复用」→ 3 条测试红；
+      ② 去掉显式 rollback → test_each_case_gets_own_session_and_rolls_back 红；
+      ③ guard 吞异常不 raise → test_repository_guard_rolls_back_then_reraises 红。
+      ⚠️ 只证明这 5 条被收集到，不证明业务代码当前正确。
+    owner: 评测与质量负责人
+
+  "eval-contract#关键路径超时与降级":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_llm_node_timeouts.py
+    node_ids:
+      - test_filter_table_degrades_when_llm_never_returns
+      - test_get_llm_sets_request_timeout_and_zero_retries
+      - test_request_timeout_times_retries_must_fit_process_budget
+      - test_degrade_is_not_silent_three_facets
+      - test_degraded_round_is_excluded_from_verdict
+      - test_all_rounds_degraded_is_unverified_not_pass_not_fail
+    note: >-
+      该文件共 25 条，此处点名 6 条覆盖本 Requirement 的四个 Scenario：
+      单步超时触发降级（LLM 永不返回 → 60s 降级且仍出结果）/
+      HTTP 层先于进程预算超时（request_timeout 反证）/
+      不静默使用全表（stage 帧 + 审计标记 + 评测计数三者同现）/
+      降级不伪装成失败也不伪装成通过（降级轮退出判定分母、全轮降级 = 未测）。
+      未点名的 19 条是同一行为的细分边界（表信息原样放行、审计 outcome 不变、
+      query_service 透传、正常路径无标记、非超时异常不吞、报告分母自洽等），
+      删掉它们不会让本 Requirement 失守，故不进 node_ids。
+
+      ⚠️ 两处必须记住的坑：
+      ① 不显式 `max_retries=0` 时 SDK 默认重试 2 次，90s 超时点会变成
+         约 270s > 180s 进程预算，护栏彻底失效。实测 5s 超时点：不设时
+         16.49s 才抛，设 0 后 5.12s。`test_get_llm_sets_request_timeout_and_zero_retries`
+         就是守这个的。
+      ② `filter_table` 降级必须**改判定**（降级轮退出分母），只加标记不改判定
+         会让降级轮被算成 PASS。实测过：初版只加 `[DEGRADED:xxx]` 后缀，
+         C38 的「降级 + 答案为空」仍打 `[PASS]`。
+    owner: 评测与质量负责人
+
+  "eval-contract#能力报告":
+    check: no_machine_check
+    reason: >-
+      有部分测试，但**不足以充当映射**，故按 no_machine_check 记并挂待升级项。
+      已有的（`test_llm_node_timeouts.py` 里 5 条）只覆盖「降级/未测怎样影响
+      两个口径的分母」这一个角：`test_report_counts_degraded_cases_in_third_bucket`、
+      `test_pass_caret_excludes_case_with_any_degraded_round`、
+      `test_all_degraded_case_not_in_pass_at_k_either`、
+      `test_untested_split_into_partial_and_full`、
+      `test_partial_not_counted_as_pass_in_caret`。
+      而本 Requirement 正文的三个核心断言**都没有测试守**：
+      ① 「两个口径都打印，MUST NOT 只报其中一个」——没有一条断言报告里同时
+         出现 `pass@k` 与 `pass^k` 两行；删掉其中一行，现有测试全绿。
+      ② 「`pass^k ≤ pass@k` 恒成立，若 pass^k > pass@k 则报告无效」——零测试。
+         这是最该机械化的不变式（纯数值关系，不依赖任何实现细节）。
+      ③ 「subset 运行不报门禁结论、标签须标明是子集」——零测试。
+      另有一处**基线正文与实现已不一致**：正文写「两者分母相同
+      （非 known_fail 用例数）」，但 2026-12-29 起两口径对「未测」处理不同，
+      分母已分别是 40 与 38（pass^k 剔除 partial/full）。
+      这属于基线需要 MODIFIED 的欠账，不是本映射能表达的。
+      硬套现有 5 条会让「能力报告」看起来有机器守护，实际最关键的三条无人守。
+    owner: 评测与质量负责人
+
   # ═══════════════════ metric-governance（14 条）═══════════════════
 
   "metric-governance#唯一来源 [L0]":

@@ -10,6 +10,7 @@ LLM 根据用户问题过滤候选表与字段，保留真正相关的表/字段
 **违抗**表清单去硬写 `dws_store_day` 才对。
 """
 
+import asyncio
 import copy
 
 import yaml
@@ -21,6 +22,34 @@ from app.agent.context import DataAgentContext
 from app.agent.state import DataAgentState
 from app.core.log import logger
 from app.prompt.prompt_loader import load_prompt
+
+# 本节点 LLM 调用的单步超时（秒）。超时后**降级为不剪表**，不让整轮失败。
+#
+# 为什么需要（2026-12-29）：本节点是整条链**最慢的 LLM 节点**，却和别的节点
+# 一样没有任何单步超时。一次端点抖动就让 C18/C40 各烧掉 175 秒后被 180 秒
+# 进程兜底掐断，那一轮既没答案也没诊断（审计 sql_hash=null）。
+#
+# 单节点实测（2026-12-29，537 个未降级样本）：
+# **P50 6.54s / P90 24.66s / max 58.55s**。
+# 60s 阈值 = P90 的 **2.4 倍**，且 537 次正常调用里仅 1 次达 58.55s
+# → 阈值从未误伤。
+#
+# ⚠️ 此处曾写「历史 P50 20~40 秒」，那个数是**误用了 `elapsed`（整条查询耗时，
+# runs=1 的 P50 = 16.78s）**当成单节点耗时，不是轮次累加。
+# 两者不是同一个口径：`elapsed` 是「QueryService.query 全程」，
+# `filter_table` 只是其中一步。
+#
+# 为什么是 60：见上（P90 的 2.4 倍，且从未误伤）；同时必须显著小于进程预算
+# 180（60 < 180），这样后面还有 generate_sql + execute_sql 也跑得完。
+#
+# 为什么降级而不是失败：本节点只做「收敛」——把候选表剪到真正相关的几张，
+# 目的是省 token、少噪音。不剪的后果是 prompt 里表多一些（略慢、略贵），
+# 而失败的后果是**整轮无结果**。宁可多给，不可不给。
+FILTER_TABLE_TIMEOUT_S = 60
+
+# 降级原因码。写进 state.degraded → 审计 degraded 字段 → 评测 DEGRADED 计数。
+# 三者缺一即「静默用全表」，属实现缺陷（spec 的 Scenario「不静默使用全表」）。
+DEGRADED_FILTER_TABLE_TIMEOUT = "filter_table_timeout"
 
 
 def protected_tables_from_metrics(metric_infos: list[dict]) -> dict[str, set[str]]:
@@ -126,11 +155,36 @@ async def filter_table(state: DataAgentState, runtime: Runtime[DataAgentContext]
         input_variables=["query", "table_infos", "metric_columns"],
     )
     chain = prompt | llm | JsonOutputParser()
-    result = await chain.ainvoke({
-        "query": query,
-        "table_infos": yaml.dump(table_infos, allow_unicode=True, sort_keys=False),
-        "metric_columns": _render_metric_columns(metric_infos),
-    })
+    try:
+        result = await asyncio.wait_for(
+            chain.ainvoke({
+                "query": query,
+                "table_infos": yaml.dump(table_infos, allow_unicode=True, sort_keys=False),
+                "metric_columns": _render_metric_columns(metric_infos),
+            }),
+            timeout=FILTER_TABLE_TIMEOUT_S,
+        )
+    except (TimeoutError, asyncio.TimeoutError):
+        # ── 降级：不剪表 ────────────────────────────────────────────────
+        # 三条可观测性缺一不可（spec: Scenario「不静默使用全表」）：
+        #   ① 推 stage 帧（用户侧看得见，而不是卡住不动）
+        #   ② 写 state.degraded（→ 审计 degraded 字段，事后可统计）
+        #   ③ 评测侧据此计 DEGRADED（不算 PASS 也不算 FAIL）
+        # 这里只负责 ① ②，③ 由 eval 读 state 完成。
+        logger.warning(
+            "filter_table LLM 调用超时 {}s，降级为不剪表（保留全部 {} 张候选表）",
+            FILTER_TABLE_TIMEOUT_S, len(table_infos),
+        )
+        writer({"stage": "表筛选超时，已保留全部候选表"})
+        # ⚠️ 这里**刻意不调用** apply_table_protection：本节点到此还没做过任何
+        # 剪裁（剪裁发生在下面第 2 步，走不到这里），所以 table_infos 与
+        # original_by_name 内容完全一致，两条保护规则（整表恢复 / 补列）
+        # 都不可能触发。调用它只会是永远不执行的死代码——死代码会让人误以为
+        # 「降级路径也做了保护」，从而在真需要时漏掉该做的事。
+        # 表保护仍然生效于正常路径，见下方第 3 步。
+        logger.info("降级后的表信息（未剪）：{}", [t["name"] for t in table_infos])
+        return {"table_infos": table_infos,
+                "degraded": DEGRADED_FILTER_TABLE_TIMEOUT}
 
     # 防御：result 应为 {表名: [字段名, ...]}
     if not isinstance(result, dict):

@@ -37,6 +37,7 @@ def audit(
     thread_owner: str | None = None,
     previous_owner: str | None = None,
     result_warnings: list[dict] | None = None,
+    degraded: str | None = None,
 ) -> None:
     """输出一条单行 JSON 审计记录。
 
@@ -56,6 +57,13 @@ def audit(
     命中的清单，元素是 {"code","message","evidence"}。**它只是附带信息，
     不参与 outcome 判定**——命中的可能是「单分组占比恰为 100%」这种合法答案，
     把 outcome 改成 suspicious 会让合法查询在审计里显形为异常。
+
+    llm-node-timeouts 新增 degraded：降级原因码（当前唯一取值
+    "filter_table_timeout"）。**同样不改 outcome**——降级不是失败：这一轮
+    filter_table 超时后选择「不剪表」继续跑，结果是正常的，只是比最优路径
+    多带了几张候选表。若把 outcome 改成 degraded/failed，那些本来正确的答案
+    会在审计里被错记成异常，正是 eval-contract「工具故障 MUST NOT 伪装成
+    被测对象失败」要防的事。它单独成字段，供评测计 DEGRADED 与事后统计。
     """
     try:
         record = {
@@ -73,6 +81,7 @@ def audit(
             # 未命中时写 None 而不是省略键：采集端不必区分「没这个字段」和
             # 「字段为空」，按列取用即可。
             "result_warnings": result_warnings or None,
+            "degraded": degraded or None,
         }
         logger.info(AUDIT_PREFIX + json.dumps(record, ensure_ascii=False))
     except Exception as e:  # noqa: BLE001

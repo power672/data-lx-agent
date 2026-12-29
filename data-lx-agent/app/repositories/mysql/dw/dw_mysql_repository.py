@@ -5,8 +5,10 @@
 """
 
 import re
+from contextlib import asynccontextmanager
 
 from sqlalchemy import inspect, text
+from sqlalchemy.exc import DBAPIError, PendingRollbackError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.log import logger
@@ -14,6 +16,34 @@ from app.core.log import logger
 # 字段类型最简形式正则：提取 "VARCHAR(30)"、"INTEGER"、"FLOAT" 等主体，
 # 去掉 MySQL inspect 反射时附加的 COLLATE / 字符集等冗余后缀。
 _TYPE_PATTERN = re.compile(r"^(\w+(?:\([^)]*\))?)")
+
+# 连接层故障：这些异常一旦发生，当前连接/会话就进入「需要先回滚才能继续」的状态。
+# 不在这里恢复的话，后续每条查询都会继续抛 PendingRollbackError —— 2026-12-29
+# 评测实测正是这样把第三轮从 78.0% 拖到 2.4%（见 eval-session-lifecycle 的 proposal）。
+_CONN_ERRORS = (PendingRollbackError, DBAPIError)
+
+
+async def _heal_after_conn_error(session: AsyncSession, exc: BaseException) -> None:
+    """连接层异常发生后，尽力把 session 回滚回可用状态。
+
+    三条纪律：
+
+    1. **尽力恢复**：`rollback()` 成功后，同一个 session 还能继续服务下一条查询。
+    2. **回滚失败不抛**：那时连接已真断，`rollback()` 自己也会失败。若把它的异常
+       抛出去，会用「rollback 失败」盖掉真正的根因（比如 `Lost connection`），
+       排障时看到的第一个异常就变成了错的。所以只记 WARNING。
+    3. **不静默重试**：本函数只恢复状态，不重跑查询。重试会把「连接断了」
+       伪装成「查询结果异常」，正是本次要消灭的那类问题。
+    """
+    try:
+        await session.rollback()
+        logger.warning("连接层异常，已 rollback 恢复会话（原始异常仍会上抛）：{}", exc)
+    except Exception as rb_exc:  # noqa: BLE001 —— 连接真断时 rollback 必然失败
+        logger.warning(
+            "连接层异常，且 rollback 失败（连接可能已断开），按原异常上抛：{}；rollback 错：{}",
+            exc,
+            rb_exc,
+        )
 
 
 # 单条查询的服务端超时（毫秒）。MySQL 8 的 max_execution_time 只对 SELECT 生效，
@@ -27,6 +57,24 @@ class DWMysqlRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
         self._timeout_set = False
+
+    @asynccontextmanager
+    async def _guard(self):
+        """连接层异常的兜底作用域：先尽力回滚恢复，再把原始异常上抛。
+
+        用法：把**真正碰数据库**的语句包进 `async with self._guard():`。
+        只包执行语句，不要把「参数校验」「结果整形」也包进去——那些地方抛的
+        异常不是连接问题，走了回滚反而掩盖真正的错。
+
+        为什么必须先回滚再上抛：不回滚的话 session 停留在 PendingRollback，
+        后续每条查询都会继续抛 `PendingRollbackError`，一次断连会连锁污染
+        剩下全部用例（这正是 2026-12-29 评测第三轮崩塌的机制）。
+        """
+        try:
+            yield
+        except _CONN_ERRORS as exc:
+            await _heal_after_conn_error(self.session, exc)
+            raise
 
     @staticmethod
     def _simplify_type(raw_type: str) -> str:
@@ -62,12 +110,14 @@ class DWMysqlRepository:
         约束 K2：默认 limit=100，示例值样本足够丰富，避免大模型产生偏差。
         """
         sql = f"select distinct {column_name} from {table_name} limit {limit}"
-        result = await self.session.execute(text(sql))
-        return result.scalars().fetchall()
+        async with self._guard():
+            result = await self.session.execute(text(sql))
+            return result.scalars().fetchall()
 
     async def get_db_info(self) -> dict[str, str]:
         """查询数据库环境信息（版本 + 方言），供 add_extra_context 节点使用。"""
-        version = (await self.session.execute(text("select version()"))).scalar()
+        async with self._guard():
+            version = (await self.session.execute(text("select version()"))).scalar()
         dialect = self.session.bind.dialect.name
         return {"version": str(version), "dialect": dialect}
 
@@ -84,9 +134,10 @@ class DWMysqlRepository:
         """
         if self._timeout_set:
             return
-        await self.session.execute(
-            text(f"SET SESSION max_execution_time = {STATEMENT_TIMEOUT_MS}")
-        )
+        async with self._guard():
+            await self.session.execute(
+                text(f"SET SESSION max_execution_time = {STATEMENT_TIMEOUT_MS}")
+            )
         self._timeout_set = True
 
     async def validate_sql(self, sql: str):
@@ -94,9 +145,10 @@ class DWMysqlRepository:
 
         不真正执行查询，只返回执行计划；SQL 非法时抛出异常。
         """
-        result = await self.session.execute(text(f"explain {sql}"))
-        # 消费游标，避免 EXPLAIN 执行计划泄漏到日志
-        result.fetchall()
+        async with self._guard():
+            result = await self.session.execute(text(f"explain {sql}"))
+            # 消费游标，避免 EXPLAIN 执行计划泄漏到日志
+            result.fetchall()
 
     async def execute_sql(self, sql: str) -> list[dict]:
         """执行只读 SQL，返回 list[dict] 形式的结果集。
@@ -105,8 +157,9 @@ class DWMysqlRepository:
         由 QueryService 兜底转成 error 事件（不返回 HTTP 500）。
         """
         await self._ensure_statement_timeout()
-        result = await self.session.execute(text(sql))
-        return [dict(row) for row in result.mappings().fetchall()]
+        async with self._guard():
+            result = await self.session.execute(text(sql))
+            return [dict(row) for row in result.mappings().fetchall()]
 
     async def fetch_store_ids(self, org_paths: list[str]) -> list[str]:
         """按组织路径前缀查询可见门店 ID（M1b-1）。
@@ -124,8 +177,9 @@ class DWMysqlRepository:
             f"WHERE {conditions} ORDER BY s.store_id"
         )
         params = {f"p{i}": f"{p}%" for i, p in enumerate(org_paths)}
-        result = await self.session.execute(text(sql), params)
-        return sorted({str(row[0]) for row in result.fetchall()})
+        async with self._guard():
+            result = await self.session.execute(text(sql), params)
+            return sorted({str(row[0]) for row in result.fetchall()})
 
     async def fetch_data_bounds(self) -> dict[str, str | None]:
         """查询 dw 全库的数据边界（最早/最晚有数据的日期），用于判断"能不能比"。
@@ -160,11 +214,17 @@ class DWMysqlRepository:
         for table in ("dw.dws_store_day", "dw.fact_order", "dw.dim_date"):
             col = "date_id"
             try:
-                row = (
-                    await self.session.execute(
-                        text(f"SELECT MIN({col}), MAX({col}) FROM {table}")
-                    )
-                ).fetchone()
+                async with self._guard():
+                    row = (
+                        await self.session.execute(
+                            text(f"SELECT MIN({col}), MAX({col}) FROM {table}")
+                        )
+                    ).fetchone()
+            except _CONN_ERRORS:
+                # 连接层故障不在这里兜——本方法对「表缺失/无权限」是容错的，
+                # 但对「连接断了」必须上抛：吞掉它会让调用方拿着一个坏掉的
+                # session 继续跑，正是本次要消灭的连锁失败。
+                raise
             except Exception as exc:  # 表缺失/无权限不应让整个节点失败
                 logger.warning("读取数据边界失败：{}.{} -> {}", table, col, exc)
                 continue
@@ -191,12 +251,17 @@ class DWMysqlRepository:
         """
         await self._ensure_statement_timeout()
         try:
-            row = (
-                await self.session.execute(
-                    text("SELECT COUNT(*) FROM dw.ads_store_month WHERE month_key = :mk"),
-                    {"mk": month_key},
-                )
-            ).fetchone()
+            async with self._guard():
+                row = (
+                    await self.session.execute(
+                        text("SELECT COUNT(*) FROM dw.ads_store_month WHERE month_key = :mk"),
+                        {"mk": month_key},
+                    )
+                ).fetchone()
+        except _CONN_ERRORS:
+            # 同 fetch_data_bounds：连接层故障必须上抛，不能被「表不可用」的
+            # 容错路径吞掉，否则坏 session 会被继续使用。
+            raise
         except Exception as exc:
             logger.warning("读取月度行数失败：{} -> {}", month_key, exc)
             return None

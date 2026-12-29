@@ -619,6 +619,10 @@ class QueryService:
             # 放在这里而不是 outcome 一支，是因为它和「这一轮成功与否」正交——
             # 「单分组占比 100%」可能是完全正确的答案。
             result_warnings=values.get("result_warnings"),
+            # 降级原因码（llm-node-timeouts）：同样**只附带，不改 outcome**。
+            # filter_table 超时后选了「不剪表」继续跑，这一轮是正常的；
+            # 把它记成失败会让本来正确的答案在审计里显形为异常。
+            degraded=values.get("degraded"),
         )
 
     async def _resolve_thread_owner(self, thread_id: str | None) -> str | None:

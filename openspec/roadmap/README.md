@@ -63,7 +63,7 @@
 
 ---
 
-## 二、迭代时间线（75 个归档变更）
+## 二、迭代时间线（78 个归档变更）
 
 ### 阶段一：2026-12-05 · 初建期（16 个）
 
@@ -95,7 +95,7 @@
 `baseline-consistency`（eval 退出码、recall 异常隔离、5 条探针）、
 `openspec-compliance`（9 份基线改写为 Requirement/Scenario，`archive` 可用）
 
-### 阶段四：2026-12-11 ~ 12-29 · 工具治理与权限加固（50 个）
+### 阶段四：2026-12-11 ~ 12-29 · 工具治理与权限加固（54 个）
 
 把"靠人"的地方变成"靠机器"：
 
@@ -149,10 +149,14 @@
 `strip-volatile-numbers`（删掉 prompt 里会漂的具体数字：`sales_per_sqm` description 删 71 字 / `customer_count`「约 100 倍」→「差一到两个数量级」/ prompt 第 6 条与告警常量去数字；零 delta）、
 `metric-aware-table-protection`（`filter_table` 补 `{metric_columns}` + 确定性兜底 `apply_table_protection`：受保护表整表恢复、缺列补回；只改一节点内部，图仍 18 节点；零 delta。⚠️ 兜底在真实链路 23 轮零触发，生效的是 prompt）、
 `pytest-collects-granularity`（`pytest_collects` 从「文件有测试」升级到「哪几条测试」：加两个可选字段 `min_tests: N` / `node_ids: [test_x | path::test_x]`，parametrize 展开算命中；零 delta，只改工具与映射。67 条映射里 18 条 `pytest_collects`，**12 条（66.7%）压在共享文件上**，已回填 5 条；7 条因 note 未点名函数名而未回填。反证：删掉一条测试，**BROKEN 只有 1 条**，改动前是 5 条全绿）、
-`t1-semantic-slots-tests`（`semantic-slots` 两条需求的 Scenario 级验证：9 条 1:1 对应 9 个 Scenario + 3 条真实行为，12 条测试；fixture 是 `dw.dim_org` dump 的 45 行真实数据。delta 按真实行为重写「组织优先于门店」的正文——**门店从来不在候选集里**，原文暗示的「优先级比较」不存在。三态 UNMAPPED 8 → 6。⚠️ 标题改不动：openspec 2.2.0 禁止 Scenario 改名，见 roadmap/11）
+`t1-semantic-slots-tests`（`semantic-slots` 两条需求的 Scenario 级验证：9 条 1:1 对应 9 个 Scenario + 3 条真实行为，12 条测试；fixture 是 `dw.dim_org` dump 的 45 行真实数据。delta 按真实行为重写「组织优先于门店」的正文——**门店从来不在候选集里**，原文暗示的「优先级比较」不存在。三态 UNMAPPED 8 → 6。⚠️ 标题改不动：openspec 2.2.0 禁止 Scenario 改名，见 roadmap/11）、
+`eval-session-lifecycle`（评测工具自身的 session 缺陷：生命周期以**单条用例**为界、结束时显式 `await session.rollback()`；`dw_mysql_repository` 查询入口包 `try/except (PendingRollbackError, DBAPIError)` 尽力回滚后**原样抛出**、不静默重试。5 条测试 + 3 次缺陷注入，把 `eval-contract#工具可信性` 从 UNMAPPED 抬成 MAPPED）、
+`llm-node-timeouts`（关键路径护栏：`get_llm` 加 `request_timeout=90` + **显式 `max_retries=0`**（不设则 SDK 默认重试 2 次，实测 5s 超时会被拖成 16.49s，换算到 90s 就冲破 180s 预算）；`filter_table` 单步 60s 超时 + 降级保留全部候选表；**降级轮退出判定分母**，全轮降级 → `passed=None` 而不是 PASS；C18/C40 从 `PERF` 改判 `ENV`。25 条测试 + 4 次缺陷注入）、
+`eval-contract-capability-vs-gate`（能力报告三个断言分离：「两个口径都打印」/「`pass^k ≤ pass@k`」/「subset 运行」；「未测」定为独立状态并分 `partial`（部分轮降级，`pass@k` 计入 / `pass^k` 剔除）与 `full`（全轮降级，两者都剔除），JSON 拆 `untested_partial` / `untested_full` 两字段。`pass^3` 37/41 → **34/38**——比原来低，但它是诚实的）
 
-> **交叉校验**：16 + 4 + 4 + 51 = **75**，与 §二 标题的「75 个归档变更」
-> 及 `openspec/changes/archive/` 的实际目录数一致（2026-12-29 实查 = 75）。
+> **交叉校验**：16 + 4 + 4 + 54 = **78**，与 §二 标题的「78 个归档变更」
+> 及 `openspec/changes/archive/` 的实际目录数一致（2026-12-29 实查 = 78）。
+> ⚠️ 阶段四标题原写 50，实际正文列了 51 条（标题与正文差了 1，长期未被发现）；本次补 3 条新变更后统一为 54。
 
 ---
 

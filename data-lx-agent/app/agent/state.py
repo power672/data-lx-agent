@@ -116,6 +116,14 @@ class DataAgentState(TypedDict):
                                                 # 命中的可能是「单组占比 100%」这种合法答案。
                                                 # NotRequired：只有 execute_sql 显式给值，
                                                 # 测试/脚本里的最小 state 不必补。
+    degraded: NotRequired[Optional[str]]        # 降级原因码（llm-node-timeouts）。
+                                                # 当前唯一取值 "filter_table_timeout"：
+                                                # filter_table 的 LLM 调用超时，已降级为「不剪表」
+                                                # （保留全部候选表继续执行），**不是失败**。
+                                                # 读到它时：审计 outcome 保持不变、另附 degraded
+                                                # 标记；评测把该轮计 DEGRADED（不算 PASS 也不算
+                                                # FAIL）——「没验证成」与「错了」是两件事。
+                                                # NotRequired：只有 filter_table 显式给值。
 
 
 def format_chat_history(chat_history: list[dict]) -> str:

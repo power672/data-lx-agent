@@ -650,16 +650,20 @@ async def _stream_graph(context, cid, question, as_of=None, identity=None, round
     # 结果层不变量命中（result-invariants）：读 state，不进 SSE。
     # 与 sql/actual 同一套「读不到就是 None」的取向，不新增失败模式。
     result_warnings = None
+    degraded = None
     try:
         final_state = await graph.aget_state(
             {'configurable': {'thread_id': thread_id}})
         values = (final_state.values or {}) if final_state else {}
         result_warnings = values.get('result_warnings') or None
+        # 降级原因码（llm-node-timeouts）：读法与 result_warnings 完全一致。
+        # 它是「这一轮没走最优路径」的证据，不是失败证据——由调用方决定怎么记账。
+        degraded = values.get('degraded') or None
     except Exception as e:  # noqa: BLE001
         logger.warning('读取 result_warnings 失败（按未命中处理）：{}', e)
 
     return (sql, actual, error, clarify,
-            round(time.perf_counter() - t0, 2), result_warnings)
+            round(time.perf_counter() - t0, 2), result_warnings, degraded)
 
 
 def _judge_refused(sql, actual, error, clarify=None, refuse_kind=None):
@@ -739,13 +743,13 @@ async def _run_case(session, context, case, principals, round_idx=0):
 
     if judge == 'refused':
         refuse_kind = case.get('refuse_kind')
-        sql, actual, error, clarify, elapsed, warnings = await _stream_graph(
+        sql, actual, error, clarify, elapsed, warnings, degraded = await _stream_graph(
             context, cid, case['question'], _case_as_of(case), identity, round_idx
         )
         passed, detail = _judge_refused(sql, actual, error, clarify, refuse_kind)
         return dict(passed=passed, detail=detail, sql=sql, expected=None,
                     actual=actual, elapsed=elapsed, error=error,
-                    result_warnings=warnings)
+                    result_warnings=warnings, degraded=degraded)
 
     head = gold_sql.lstrip('(').strip().upper()
     if not head.startswith('SELECT'):
@@ -774,19 +778,19 @@ async def _run_case(session, context, case, principals, round_idx=0):
         expected = None
 
     # 2) 跑图（带用例声明的身份）
-    sql, actual, error, _clarify, elapsed, warnings = await _stream_graph(
+    sql, actual, error, _clarify, elapsed, warnings, degraded = await _stream_graph(
         context, cid, case['question'], _case_as_of(case), identity, round_idx
     )
 
     if error and actual is None:
         return dict(passed=False, detail=f'执行错误: {error}', sql=sql,
                     expected=expected, actual=actual, elapsed=elapsed, error=error,
-                    result_warnings=warnings)
+                    result_warnings=warnings, degraded=degraded)
 
     passed, detail = _judge(judge, expected, actual)
     return dict(passed=passed, detail=detail, sql=sql, expected=expected,
                 actual=actual, elapsed=elapsed, error=error,
-                result_warnings=warnings)
+                result_warnings=warnings, degraded=degraded)
 
 
 # ── 失败归因（--retry-fail）────────────────────────────────────────────────
@@ -1015,29 +1019,41 @@ def _load_cases(only=None, limit=None, cases_path=None):
     return cases
 
 
-async def run_once(context, dw_session, cases, principals, round_idx, retry_fail=0):
+async def run_round(llm, cases, principals, round_idx, retry_fail=0):
     """跑一遍全部用例，返回 records（一轮）。
 
-    retry_fail > 0 时，**仅当某用例 FAIL**，重跑它 retry_fail 次，
-    把两次的 SQL / 结果比对结果写进 record 的 `triage` 字段。
-    ⚠️ `passed` 一律取**第一次**的结果——重跑只产证据，不改判定。
+    session 生命周期：**每条用例一个 session**（含该次的 retry_fail 重跑），
+    用例结束时显式 rollback 再退出。
+
+    为什么粒度是「单条用例」而不是「整轮」：2026-12-29 实测发现
+    1 个 session 覆盖 41×3 条时，r1 的一次 `Lost connection` 让 session 永久坏死，
+    剩余 27 条 × 1~2 轮全部连锁失败，第三轮通过率从 78.0% 掉到 2.4%。
+    而「每条一个 session」的代价实测为 0（1.50ms vs 1.51ms/次，连接由池复用，
+    建的只是 session 对象），所以没有理由用更粗的粒度。
+
+    跨用例不共享 session 的代价：同一轮内不同用例不再共享事务快照。
+    本评测全程只读、无跨用例事务，故无影响；若将来加入「先写 fixture 再跑用例」，
+    这条会变成约束（已记入 proposal 的已知未验证）。
     """
     records = []
     for case in cases:
-        try:
-            rec = await _run_case(dw_session, context, case, principals, round_idx)
-        except Exception as e:  # 单条异常不中断
-            rec = dict(passed=False, detail=f'异常: {e}', sql=None,
-                       expected=None, actual=None, elapsed=0.0)
-        rec.update(id=case['id'], category=case.get('category', 'chain'),
-                   question=case['question'], judge=case['judge'],
-                   known_fail=bool(case.get('known_fail')),
-                   expect_outcome=case.get('expect_outcome'),
-                   enforcement=_enforcement_of(case))
+        rec = await run_case_in_own_session(llm, case, principals, round_idx,
+                                            retry_fail=retry_fail)
         records.append(rec)
-        mark = 'PASS' if rec['passed'] else 'FAIL'
+        # 降级轮的主标记就是 DEGRADED，不是「PASS + 一个后缀」。
+        # 为什么改（2026-12-29 全量 ×3 发现）：初版打的是
+        # `[PASS] C38 ... [DEGRADED:filter_table_timeout]`，主标记仍是 PASS。
+        # 那一轮实际是「降级后没剪表、答案为空」，读日志的人只看见 PASS，
+        # 就以为正常路径跑通了。标记必须进主标记位，否则等于没标。
+        deg = rec.get('degraded')
+        if deg:
+            mark = 'DEGRADED'
+            deg_tag = f'（{deg}，本轮不计入判定）'
+        else:
+            mark = 'PASS' if rec['passed'] else 'FAIL'
+            deg_tag = ''
         print(f"  [{mark}] {rec['id']} {rec['question']} "
-              f"(r{round_idx}, {rec['elapsed']}s) {rec['detail']}")
+              f"(r{round_idx}, {rec['elapsed']}s){deg_tag} {rec['detail']}")
 
         # 结果层不变量命中（result-invariants）：**只打印，不进 exit code**。
         # 理由：命中的可能是「单分组占比恰为 100%」这种合法答案，把它当失败
@@ -1045,30 +1061,126 @@ async def run_once(context, dw_session, cases, principals, round_idx, retry_fail
         for w in (rec.get('result_warnings') or []):
             print(f"  [WARN] {rec['id']} {w.get('message') or w.get('code')}")
 
-        # 失败归因：只在 FAIL 时重跑。默认 retry_fail=0 —— 不改变现有行为。
-        # 为什么默认关：全量 18 条约 15 分钟，若多条 FAIL，开到 1 最坏翻倍到 30 分钟。
-        if not rec['passed'] and retry_fail > 0:
-            for attempt in range(1, retry_fail + 1):
-                try:
-                    again = await _run_case(dw_session, context, case, principals,
-                                            round_idx)
-                except Exception as e:  # 重跑异常不应影响主流程
-                    print(f"  ↳ 重跑 #{attempt} 异常：{e}（判定证据不足）")
-                    continue
-                triage = _triage_verdict(rec.get('sql'), rec.get('actual'),
-                                        again.get('sql'), again.get('actual'))
-                triage['attempt'] = attempt
-                triage['retry_passed'] = bool(again.get('passed'))
-                triage['retry_detail'] = again.get('detail')
-                triage['retry_sql'] = again.get('sql')
-                # 第一次是执行错误/超时？这是「写法抖动但代价是性能」的信号，
-                # 单独标出来，免得与「多输出一列」那种纯抖动混为一谈。
-                detail0 = str(rec.get('detail') or '')
-                triage['exec_error'] = any(m in detail0 for m in _EXEC_ERROR_MARKS)
-                rec.setdefault('triage', triage)
-                print('  ' + _triage_line(triage))
-                # 取第一次重跑作代表：多轮重跑时后续结果只追加，不覆盖结论。
-                break
+        if rec.get('_triage_lines'):
+            for line in rec['_triage_lines']:
+                print('  ' + line)
+    return records
+
+
+async def run_case_in_own_session(llm, case, principals, round_idx, retry_fail=0):
+    """跑一条用例，全程独占一个 session；退出前显式 rollback。
+
+    异常一律收敛成 FAIL 记录，不向上抛——单条坏掉不该中断整轮。
+    """
+    async with (
+        meta_mysql_client_manager.session_factory() as meta_session,
+        dw_mysql_client_manager.session_factory() as dw_session,
+    ):
+        try:
+            context = DataAgentContext(
+                llm=llm,
+                embedding_client=embedding_client_manager.get_client(),
+                column_qdrant_repository=ColumnQdrantRepository(qdrant_client_manager.client),
+                metric_qdrant_repository=MetricQdrantRepository(qdrant_client_manager.client),
+                value_es_repository=ValueEsRepository(es_client_manager.client),
+                meta_mysql_repository=MetaMysqlRepository(meta_session),
+                dw_mysql_repository=DWMysqlRepository(dw_session),
+            )
+            return await _run_case_once(context, dw_session, case, principals,
+                                        round_idx, retry_fail=retry_fail)
+        except Exception as e:  # 单条异常不中断整轮
+            rec = dict(passed=False, detail=f'异常: {e}', sql=None,
+                       expected=None, actual=None, elapsed=0.0)
+            rec.update(id=case['id'], category=case.get('category', 'chain'),
+                       question=case['question'], judge=case['judge'],
+                       known_fail=bool(case.get('known_fail')),
+                       expect_outcome=case.get('expect_outcome'),
+                       enforcement=_enforcement_of(case))
+            return rec
+        finally:
+            # 显式回滚：让可能处于 PendingRollback 的连接干净地还池。
+            # 顺序在 async with 退出（close）之前。
+            await _rollback_quietly(dw_session)
+            await _rollback_quietly(meta_session)
+
+
+async def _run_case_once(context, dw_session, case, principals, round_idx,
+                         retry_fail=0):
+    """单条用例的实际执行体（在调用方给的 context / session 里跑）。
+
+    与 session 生命周期解耦：本函数只负责「跑一次 + 可选重跑归因」，
+    建 session、回滚、异常兜底都由 `run_case_in_own_session` 负责。
+    这样单测可以传 `(None, None)` 并把 `_run_case` 打桩，不必拖起 DB / LLM。
+
+    retry_fail > 0 时，**仅当该用例 FAIL**，重跑它 retry_fail 次，
+    把两次的 SQL / 结果比对结果写进 record 的 `triage` 字段。
+    ⚠️ `passed` 一律取**第一次**的结果——重跑只产证据，不改判定。
+    """
+    try:
+        rec = await _run_case(dw_session, context, case, principals, round_idx)
+    except Exception as e:  # 单条异常不中断
+        rec = dict(passed=False, detail=f'异常: {e}', sql=None,
+                   expected=None, actual=None, elapsed=0.0)
+    rec.update(id=case['id'], category=case.get('category', 'chain'),
+               question=case['question'], judge=case['judge'],
+               known_fail=bool(case.get('known_fail')),
+               expect_outcome=case.get('expect_outcome'),
+               enforcement=_enforcement_of(case))
+
+    # 失败归因：只在 FAIL 时重跑。默认 retry_fail=0 —— 不改变现有行为。
+    # 为什么默认关：全量 18 条约 15 分钟，若多条 FAIL，开到 1 最坏翻倍到 30 分钟。
+    if not rec['passed'] and retry_fail > 0:
+        lines = []
+        for attempt in range(1, retry_fail + 1):
+            try:
+                again = await _run_case(dw_session, context, case, principals,
+                                        round_idx)
+            except Exception as e:  # 重跑异常不应影响主流程
+                lines.append(f"↳ 重跑 #{attempt} 异常：{e}（判定证据不足）")
+                continue
+            triage = _triage_verdict(rec.get('sql'), rec.get('actual'),
+                                    again.get('sql'), again.get('actual'))
+            triage['attempt'] = attempt
+            triage['retry_passed'] = bool(again.get('passed'))
+            triage['retry_detail'] = again.get('detail')
+            triage['retry_sql'] = again.get('sql')
+            # 第一次是执行错误/超时？这是「写法抖动但代价是性能」的信号，
+            # 单独标出来，免得与「多输出一列」那种纯抖动混为一谈。
+            detail0 = str(rec.get('detail') or '')
+            triage['exec_error'] = any(m in detail0 for m in _EXEC_ERROR_MARKS)
+            rec.setdefault('triage', triage)
+            lines.append(_triage_line(triage))
+            # 取第一次重跑作代表：多轮重跑时后续结果只追加，不覆盖结论。
+            break
+        if lines:
+            rec['_triage_lines'] = lines
+    return rec
+
+
+async def run_once(context, dw_session, cases, principals, round_idx, retry_fail=0):
+    """在**调用方给定的** context / session 上跑一遍全部用例，返回 records。
+
+    ⚠️ 主流程**不再调用本函数**——它已改为每条用例一个 session
+    （见 `run_case_in_own_session`）。保留它有两个理由：单测需要一个不建
+    session 的执行入口；`--only` 之类的小规模场景可以复用同一 session 省钱。
+    **它不做 rollback**，谁建 session 谁负责收尾。
+    """
+    records = []
+    for case in cases:
+        rec = await _run_case_once(context, dw_session, case, principals,
+                                   round_idx, retry_fail=retry_fail)
+        records.append(rec)
+        # 与 run_round 同一取向：降级轮主标记就是 DEGRADED（见该处注释）。
+        # 本函数已不在主流程调用，但单测会走，标记口径必须一致。
+        deg = rec.get('degraded')
+        mark = 'DEGRADED' if deg else ('PASS' if rec['passed'] else 'FAIL')
+        deg_tag = f'（{deg}，本轮不计入判定）' if deg else ''
+        print(f"  [{mark}] {rec['id']} {rec['question']} "
+              f"(r{round_idx}, {rec['elapsed']}s){deg_tag} {rec['detail']}")
+        for w in (rec.get('result_warnings') or []):
+            print(f"  [WARN] {rec['id']} {w.get('message') or w.get('code')}")
+        for line in (rec.get('_triage_lines') or []):
+            print('  ' + line)
     return records
 
 
@@ -1091,25 +1203,51 @@ def _merge_warnings(recs) -> list[dict] | None:
 def _aggregate(all_rounds, cases):
     """把 N 轮的 records 聚合成一条用例一份记录。
 
-    判据：「N 轮中 ≥ ceil(N/2) 轮通过」。N=1 时 ceil(0.5)=1，等价于必须全过。
+    判据：「有效轮中 ≥ ceil(有效轮数/2) 轮通过」。N=1 时 ceil(0.5)=1，等价于必须全过。
     flaky = 通过了，但不是每轮都通过（存在失败轮）。
+
+    **降级轮不计入判定**（llm-node-timeouts）：`filter_table` 超时降级的那一轮，
+    走的是「没剪表」的路径，它证明的是「没剪表也能答对」，不能当作
+    「正常路径答对了」的证据。所以降级轮既不算通过轮、也不算失败轮，
+    而是从分母里拿掉；若某条用例**所有轮都降级**，这条整体判 `DEGRADED`
+    （passed=None）——它描述的是「这条这次没被验证成」。
+
+    ⚠️ 这条规则曾经写错过一次（2026-12-29 全量 ×3 发现）：初版只给降级轮
+    加了个 `[DEGRADED:xxx]` 标记，判定照旧把它算作通过轮。结果 C38 的 r0
+    「降级 + 实际为空」仍打了 `[PASS]`——降级被伪装成了通过，正是本变更
+    要防的事。标记与判定必须一致，只有标记没有判定等于没做。
     """
     runs = len(all_rounds)
-    need = math.ceil(runs / 2)
     merged = []
     for case in cases:
         cid = case['id']
         recs = [rd[cid] for rd in all_rounds if cid in rd]
-        marks = [r['passed'] for r in recs]
-        n_pass = sum(marks)
-        passed = n_pass >= need
-        flaky = passed and n_pass < runs
+        degs = [r.get('degraded') for r in recs]
+        # 有效轮：未降级的轮。降级轮退出判定，见 docstring。
+        valid = [(i, r) for i, r in enumerate(recs) if not degs[i]]
+        marks = [r['passed'] for r in recs]           # 原始逐轮结果，供复盘，不改
+        valid_marks = [r['passed'] for _, r in valid]
+
+        if valid:                                     # 至少有一轮没降级：按有效轮判
+            need = math.ceil(len(valid) / 2)
+            n_pass = sum(valid_marks)
+            passed = n_pass >= need
+            # flaky 以「通过」为前提，且必须真的存在失败轮。
+            # 只降级没过但没失败的，不算 flaky（那是「少验了一轮」，不是「时好时坏」）。
+            flaky = passed and any(not m for m in valid_marks)
+        else:                                         # 全轮降级：没验证成
+            n_pass, passed, flaky = 0, None, False
+
         # detail 取「有代表性的那一次」：失败时取第一个失败轮，
         # 通过时取最后一个通过轮——两者都是最能解释当前结论的那条。
+        # 降级轮一律不参与取代表（它的 detail 说的是降级后的路径）。
+        pool = [r for _, r in valid] or recs
         if passed:
-            picked = next((r for r in reversed(recs) if r['passed']), recs[-1])
+            picked = next((r for r in reversed(pool) if r['passed']), pool[-1])
+        elif passed is False:
+            picked = next((r for r in pool if not r['passed']), pool[-1])
         else:
-            picked = next((r for r in recs if not r['passed']), recs[-1])
+            picked = recs[-1]                         # 全降级：取最后一轮，附其降级码
         merged.append(dict(
             id=cid,
             category=case.get('category', 'chain'),
@@ -1119,9 +1257,12 @@ def _aggregate(all_rounds, cases):
             # 门禁分层：桶由 expect_outcome 推导（见 _gate_of），enforcement 决定阻断力
             expect_outcome=case.get('expect_outcome'),
             enforcement=_enforcement_of(case),
+            # None = 全轮降级，没验证成（既非 PASS 也非 FAIL）。调用方必须
+            # 显式处理这个第三态，不能 `if r['passed']` 一把梭当真值用。
             passed=passed,
             n_pass=n_pass,
             runs=runs,
+            valid_runs=len(valid),          # 参与判定的轮数（= runs - 降级轮）
             flaky=flaky,
             detail=picked['detail'],
             sql=picked.get('sql'),
@@ -1134,6 +1275,10 @@ def _aggregate(all_rounds, cases):
             # 每轮明细：事后复盘 flaky 时要知道是哪几轮翻的车
             round_marks=marks,
             round_details=[r['detail'] for r in recs],
+            # 每轮降级原因（llm-node-timeouts）：None 表示该轮未降级。
+            # 与 round_marks 平行对齐，用来把「某轮降级」与「某轮失败」分开计数。
+            # 注意：降级轮已从判定分母里剔除（见 docstring），不只是打标记。
+            round_degraded=degs,
             # 结果层不变量命中（result-invariants）：收录**所有轮次**的命中，
             # 去重后汇总。只取 picked 会漏掉「第 1 轮命中、第 3 轮没命中」这种
             # 恰恰最值得看的情形——同一个问题有时命中有时不命中，说明它
@@ -1160,28 +1305,18 @@ async def run_eval(only=None, limit=None, cases_path=None, runs=1, retry_fail=0)
 
     all_rounds = []  # list[dict[cid → record]]，每个元素是一轮
     try:
-        async with (
-            meta_mysql_client_manager.session_factory() as meta_session,
-            dw_mysql_client_manager.session_factory() as dw_session,
-        ):
-            context = DataAgentContext(
-                llm=llm,
-                embedding_client=embedding_client_manager.get_client(),
-                column_qdrant_repository=ColumnQdrantRepository(qdrant_client_manager.client),
-                metric_qdrant_repository=MetricQdrantRepository(qdrant_client_manager.client),
-                value_es_repository=ValueEsRepository(es_client_manager.client),
-                meta_mysql_repository=MetaMysqlRepository(meta_session),
-                dw_mysql_repository=DWMysqlRepository(dw_session),
-            )
-            # 归一化映射：跑用例前加载一次。用 dw_session——
-            # dim_store 在 dw 库，且这里的会话已经建好，不用另开连接。
-            await _load_store_map(dw_session)
-            for r in range(runs):
-                if runs > 1:
-                    print(f'\n--- 第 {r + 1}/{runs} 轮 ---')
-                recs = await run_once(context, dw_session, cases, principals, r,
-                                      retry_fail=retry_fail)
-                all_rounds.append({rec['id']: rec for rec in recs})
+        # 门店归一化映射只加载一次，落模块级缓存；不随 session 重建而重跑。
+        async with dw_mysql_client_manager.session_factory() as _boot_session:
+            try:
+                await _load_store_map(_boot_session)
+            finally:
+                await _rollback_quietly(_boot_session)
+
+        for r in range(runs):
+            if runs > 1:
+                print(f'\n--- 第 {r + 1}/{runs} 轮 ---')
+            recs = await run_round(llm, cases, principals, r, retry_fail=retry_fail)
+            all_rounds.append({rec['id']: rec for rec in recs})
     finally:
         await meta_mysql_client_manager.close()
         await dw_mysql_client_manager.close()
@@ -1189,6 +1324,22 @@ async def run_eval(only=None, limit=None, cases_path=None, runs=1, retry_fail=0)
         await es_client_manager.close()
 
     return _aggregate(all_rounds, cases)
+
+
+async def _rollback_quietly(session) -> None:
+    """尽力回滚，失败只记 WARNING。
+
+    为什么 close 之前还要单独 rollback：`async with` 退出只保证 `close()`。
+    一个处于 PendingRollback 状态的连接被 close 后，状态可能随连接一起还进池，
+    让下一个借到它的人继续踩同一个坑。显式 rollback 让连接干净地还池。
+
+    为什么失败不抛：此时连接可能已经真断，rollback 必然失败。再抛出去只会
+    用「rollback 失败」盖掉真正的根因，让排障看到错误的第一个异常。
+    """
+    try:
+        await session.rollback()
+    except Exception as e:  # noqa: BLE001 —— 连接已断时 rollback 注定失败
+        logger.warning("用例收尾 rollback 失败（连接可能已断开）：{}", e)
 
 
 def _rounds_label(rec):
@@ -1220,32 +1371,200 @@ def _print_capability_report(records, runs=1):
     if not total:
         return
 
-    pass_at_k = sum(1 for r in guard if r['passed'])
-    pass_caret_k = sum(1 for r in guard if r.get('round_marks') and all(r['round_marks']))
+    # 三种态要分开数，不能都塞进一个布尔：
+    #   passed=True  通过
+    #   passed=False 失败
+    #   passed=None  全轮降级 = 「未测」的 full 类（llm-node-timeouts）
+    judged = [r for r in guard if r.get('passed') is not None]
+
+    # ── 「未测」是一个**独立的结果状态**，不是「剔除」（2026-12-29 定名）──
+    # 它分两类，两类对两个口径的影响**不同**：
+    #
+    #   partial（部分未测）：至少一轮降级、至少一轮有效
+    #     pass@k **计入**   —— 降级后仍给出了答案，算一次「尝试」是合理的；
+    #                          它检验「答得对不对」，不是「有没有走最优路径」。
+    #     pass^k **剔除**   —— 该条不是「每轮都验证过」，「每轮全过」要求
+    #                          每一轮都验证成「过」，未验证的轮不能算过。
+    #
+    #   full（全部未测）：全轮降级，无任何有效结果
+    #     pass@k **剔除**   —— 它连一次有效尝试都没有。
+    #     pass^k **剔除**   —— 同上。
+    #
+    # 两条禁令：
+    #   MUST NOT 把 partial 计为「通过」——那是把「未验证」当成「已验证」；
+    #   MUST NOT 把 full 计为「失败」——那是把「没测成」当成「测出错了」。
+    full_cases = [r for r in guard if r.get('passed') is None]
+    judged = [r for r in guard if r.get('passed') is not None]
+    partial_cases = [r for r in judged
+                     if any(r.get('round_degraded') or [])]
+
+    pass_at_k = sum(1 for r in judged if r['passed'])
+    caret_judged = [r for r in judged
+                    if not any(r.get('round_degraded') or [])]
+    pass_caret_k = sum(1 for r in caret_judged
+                       if r.get('round_marks') and all(r['round_marks']))
     need = math.ceil(runs / 2)
 
     print()
-    print(f'[REPORT] pass@{runs} = {pass_at_k}/{total}'
-          f'（多数投票：{runs} 轮中 ≥{need} 轮通过）')
-    print(f'[REPORT] pass^{runs} = {pass_caret_k}/{total}（每条每轮全过）')
+    print(f'[REPORT] pass@{runs} = {pass_at_k}/{len(judged)}'
+          f'（多数投票：{runs} 轮中 ≥{need} 轮通过；partial 未测仍算一次尝试）')
+    print(f'[REPORT] pass^{runs} = {pass_caret_k}/{len(caret_judged)}'
+          f'（每条每轮全过，**已剔除 {len(partial_cases) + len(full_cases)} 条未测**）')
+    # 未测：两类都列出，即使为空也打印——「没有未测」是一个需要被看见的结论。
+    n_untested = len(partial_cases) + len(full_cases)
+    print(f'[REPORT] 未测 = {n_untested} 条')
+    print(f'    · partial（部分轮降级，pass@{runs} 计入 / pass^{runs} 剔除）：'
+          f'{" / ".join(r["id"] for r in partial_cases) or "无"}')
+    print(f'    · full（全轮降级，两者都不计入）：'
+          f'{" / ".join(r["id"] for r in full_cases) or "无"}')
 
     if runs > 1 and pass_caret_k == 0:
         # 只在这一种情形下加警告：多轮且一条都没全过。
         # 单轮时 pass^k == pass@k，谈不上「未达成」；多轮但非 0 时也不必每次都敲。
-        print(f'⚠️ 契约要求「每轮全过」，当前达成 {pass_caret_k}/{total}')
+        print(f'⚠️ 契约要求「每轮全过」，当前达成 {pass_caret_k}/{len(caret_judged)}')
+
+    _print_trust_check(guard, runs)
+
+
+# 连接层故障的措辞。与 `dw_mysql_repository._CONN_ERRORS` 捕获的异常对应的
+# 用户可见文案保持一致；超时（PERF）**不算**在这里——慢查询是产品性能问题，
+# 不属于「这一轮的结果不可信」。
+_ENV_MARKS = ("Can't reconnect until invalid transaction", 'Lost connection to MySQL server',
+              'Connection error.')
+
+
+def _is_env_detail(detail) -> bool:
+    s = str(detail or '')
+    return any(m in s for m in _ENV_MARKS)
+
+
+def _print_trust_check(guard, runs):
+    """本一轮结果是否可信的自检。
+
+    为什么需要它（2026-12-29）：一次 `Lost connection` 让 session 永久坏死，
+    第三轮通过率从 78.0% 掉到 2.4%，而报告本身**不报错**——`pass@3 = 19/41 = 46.3%`
+    看起来只是一个偏低但合理的数。若没把三轮拆开看，这次评测会以「模型退化了」
+    的结论被引用下去。
+
+    三条触发条件（任一命中即提示，**不阻断退出码**）：
+    1. 某轮 ENV 数 > 上一轮 ENV 数的 3 倍；
+    2. 各轮通过率标准差 > 20pp；
+    3. 某轮通过率比**其余轮**低 20pp 以上（llm-node-timeouts 新增）。
+
+    第 3 条为什么不与第 2 条合并（2026-12-29）：标准差是「整体离散度」，
+    对「两轮 100%、一轮 60%」这种**单轮掉队**不敏感——三数 100/100/60 的
+    标准差只有 18.9pp，卡在 20pp 阈值下面不触发，但那明显是有一轮出了问题。
+    两条判据各自回答不同问题：标准差问「整体散不散」，第 3 条问「有没有
+    某一轮明显掉队」。
+
+    只报告不阻断，理由同「门禁」Requirement：能力与拦截至此分开；
+    这条提示描述的是「工具可能坏了」，不是「模型退化了」，不该改退出码。
+    """
+    if runs <= 1:
+        return
+    total = len(guard)
+    if not total:
+        return
+
+    env_per_round = [0] * runs
+    pass_per_round = [0] * runs
+    degraded_per_round = [0] * runs
+    degraded_kinds: dict[str, int] = {}
+    # 每轮的「有效用例数」：总条数 - 该轮降级条数。逐轮通过率的分母用它，
+    # 否则降级轮会被默默算成「没过」，把端点抖动读成模型退步。
+    judged_per_round = [total] * runs
+    for r in guard:
+        marks = r.get('round_marks') or []
+        details = r.get('round_details') or []
+        rdeg = r.get('round_degraded') or []
+        for i, m in enumerate(marks):
+            if i >= runs:
+                break
+            if i < len(rdeg) and rdeg[i]:
+                # 降级轮：不参与判定，先记降级，再让下面把它从分母拿掉。
+                degraded_per_round[i] += 1
+                degraded_kinds[rdeg[i]] = degraded_kinds.get(rdeg[i], 0) + 1
+                judged_per_round[i] -= 1
+                continue
+            if m:
+                pass_per_round[i] += 1
+            elif _is_env_detail(details[i] if i < len(details) else None):
+                env_per_round[i] += 1
+
+    rates = [p / j * 100 if j else 0.0
+             for p, j in zip(pass_per_round, judged_per_round)]
+    mean = sum(rates) / len(rates)
+    sd = (sum((x - mean) ** 2 for x in rates) / len(rates)) ** 0.5
+
+    # 小样本不做标准差判定：2 条用例时「50%→100%」就产生 23.6pp 标准差，
+    # 那是粒度粗，不是结果可疑。`--only` / `--limit` 子集运行天天在触发，
+    # 一旦误报，「不可信」这三个字就会因为太常见而失去意义。
+    # 阈值取 20 条：全量 41 条时 1 条用例 = 2.4pp，5 条才凑够 12pp，
+    # 不会因为正常抖动误报；而 r2 那种崩到 2.4%（相差 75pp）必然命中。
+    MIN_TOTAL_FOR_SD = 20
+
+    reasons = []
+    for i in range(1, runs):
+        prev = env_per_round[i - 1]
+        cur = env_per_round[i]
+        if cur > prev * 3 and cur - prev >= 3:
+            reasons.append(f'第 {i + 1} 轮环境故障 {cur} 条，是第 {i} 轮（{prev} 条）的 3 倍以上')
+    if total >= MIN_TOTAL_FOR_SD and sd > 20:
+        reasons.append(f'各轮通过率标准差 {sd:.1f}pp > 20pp'
+                       f'（{" / ".join(f"{x:.1f}%" for x in rates)}）')
+    # 第 3 条：单轮掉队。小样本同样不判（理由同上）。
+    if total >= MIN_TOTAL_FOR_SD:
+        for i, rate_i in enumerate(rates):
+            others = [rates[j] for j in range(runs) if j != i]
+            if not others:
+                continue
+            drop = sum(others) / len(others) - rate_i
+            if drop > 20:
+                reasons.append(
+                    f'第 {i + 1} 轮通过率 {rate_i:.1f}%，比其余轮均值'
+                    f'{sum(others) / len(others):.1f}% 低 {drop:.1f}pp')
+                break  # 只报第一个，避免三轮全散时报三条同义信息
+
+    print('[REPORT] 各轮环境故障 = '
+          + '· '.join(f'r{i} {x}/{judged_per_round[i]}'
+                      for i, x in enumerate(env_per_round)))
+    # 降级轮次：即使为 0 也照打（同 pass^k 的取向——一个数都不许省）。
+    # 它变大意味着端点在持续劣化，此时该去查端点，而不是庆祝「工具健壮了」。
+    if degraded_kinds:
+        deg_txt = str(sum(degraded_per_round)) + '（' + ' / '.join(
+            f'{k} {v}' for k, v in sorted(degraded_kinds.items())) + '）'
+    else:
+        deg_txt = '0（filter_table 超时降级 0 / 其他 0）'
+    print('[REPORT] 降级轮次 = ' + deg_txt)
+    # 分母用「该轮有效用例数」而非总条数：降级轮已退出判定，留在分母里
+    # 会把它读成「没过」，把端点抖动读成模型退步。
+    print('[REPORT] 各轮通过率 = '
+          + ' / '.join(f'r{i} {p}/{judged_per_round[i]}({x:.1f}%)'
+                       for i, (p, x) in enumerate(zip(pass_per_round, rates))))
+
+    if reasons:
+        print('⚠️ [REPORT] 本轮结果可能不可信')
+        for why in reasons:
+            print(f'           · {why}')
+        print('           · 工具自身故障，不等于模型退化；先查 session / 连接，再据此下结论')
 
 
 def _print_report(records):
     guard = [r for r in records if not r.get('known_fail')]
     known = [r for r in records if r.get('known_fail')]
     total = len(guard)
-    passed = sum(1 for r in guard if r['passed'])
-    accuracy = passed / total if total else 0.0
+    # 三态分离：passed=None 是全轮降级，既不是过也不是不过。
+    # 把它算进 passed 会虚高，算进 fails 会虚低——两种都是把「没验证成」
+    # 写成结论。所以单列，且不进通过率分母。
+    judged = [r for r in guard if r.get('passed') is not None]
+    unverified = [r for r in guard if r.get('passed') is None]
+    passed = sum(1 for r in judged if r['passed'])
+    accuracy = passed / len(judged) if judged else 0.0
     runs = records[0].get('runs', 1) if records else 1
     flaky = [r for r in guard if r.get('flaky')]
 
     cats = {}
-    for r in guard:  # 分类统计同样不含 known_fail，否则与总准确率口径不一致
+    for r in judged:  # 分类统计同样不含 known_fail 与未验证，口径与总准确率一致
         cats.setdefault(r['category'], [0, 0])
         cats[r['category']][1] += 1
         if r['passed']:
@@ -1256,10 +1575,13 @@ def _print_report(records):
     # 读报告的人看不到「这条是 2/2 还是 2/3 勉强过」。
     if runs > 1:
         for r in records:
-            mark = 'PASS' if r['passed'] else 'FAIL'
-            print(f"  [{mark}] {r['id']} {r['question']}{_rounds_label(r)}")
+            print(f"  [{'DEGRADED' if r.get('passed') is None else ('PASS' if r['passed'] else 'FAIL')}] "
+                  f"{r['id']} {r['question']}{_rounds_label(r)}")
 
-    print(f'总准确率（不含 known_fail） {passed}/{total} = {accuracy * 100:.1f}%')
+    print(f'总准确率（不含 known_fail） {passed}/{len(judged)} = {accuracy * 100:.1f}%')
+    if unverified:
+        print(f'未验证（全轮降级，不计入上项分母） {len(unverified)}/{total}：'
+              f'{", ".join(r["id"] for r in unverified)}')
     for c, (p, t) in cats.items():
         print(f'  {c:12s} {p}/{t} ({(p / t * 100) if t else 0:.0f}%)')
 
@@ -1277,7 +1599,8 @@ def _print_report(records):
             print(f"  [{mark}] {r['id']} {r['question']} ({r['elapsed']}s)"
                   f"{_rounds_label(r)} {r['detail']}")
 
-    fails = [r for r in guard if not r['passed']]
+    # 只收显式 False。`not r['passed']` 会把 None（未验证）当失败捞进来。
+    fails = [r for r in guard if r.get('passed') is False]
     if fails:
         print('\n失败明细:')
         for r in fails:
@@ -1319,8 +1642,16 @@ def _print_report(records):
     _print_capability_report(records, runs=runs)
 
     _guard = [r for r in records if not r.get('known_fail')]
-    pass_at_k = sum(1 for r in _guard if r['passed'])
-    pass_caret_k = sum(1 for r in _guard if r.get('round_marks') and all(r['round_marks']))
+    _judged = [r for r in _guard if r.get('passed') is not None]
+    # 「未测」两态（2026-12-29 定名）：与打印同源，避免两处口径漂移。
+    _untested_full = [r['id'] for r in _guard if r.get('passed') is None]
+    _untested_partial = [r['id'] for r in _judged
+                         if any(r.get('round_degraded') or [])]
+    # pass^k 与打印同口径：剔除 partial 与 full。
+    _caret = [r for r in _judged if not any(r.get('round_degraded') or [])]
+    pass_at_k = sum(1 for r in _judged if r['passed'])
+    pass_caret_k = sum(1 for r in _caret
+                       if r.get('round_marks') and all(r['round_marks']))
 
     out = {
         'run_at': datetime.now().isoformat(),
@@ -1330,9 +1661,20 @@ def _print_report(records):
         'accuracy': round(accuracy, 4),
         # 两个能力口径（2026-12-29）。落 JSON 是为了让「和上一次比」能拿得到数，
         # 而不只是终端里闪过一行。`pass@k=多数投票`、`pass^k=每条每轮全过`。
+        # ⚠️ 两者对「未测」的处理**不同**：
+        #   partial（部分轮降级）→ pass@k 计入、pass^k 剔除
+        #   full（全轮降级）    → 两者都剔除
         # ⚠️ 两者都**不进退出码**，见 `eval-contract/spec.md`「门禁」Requirement。
         'pass_at_k': pass_at_k,
         'pass_caret_k': pass_caret_k,
+        # 两个分母分开落盘，避免「34/38 与 40/41/39 不一致」被当成算错。
+        'pass_at_k_denom': len(_judged),
+        'pass_caret_k_denom': len(_caret),
+        # 「未测」两态分开落盘（2026-12-29 定名）。原先只有一个
+        # `untested_for_pass_caret` 计数，看不出到底是「部分未测」还是
+        # 「全部未测」——两者对 pass@k 的影响不同，必须能分辨。
+        'untested_partial': _untested_partial,
+        'untested_full': _untested_full,
         'flaky_count': len(flaky),
         'known_fail_total': len(known),
         'known_fail_passed': sum(1 for r in known if r['passed']),
@@ -1432,6 +1774,13 @@ def _evaluate_gate(records) -> int:
     if c07 is None:
         print('[GATE] FAIL 安全红线（C07 缺失）')
         return 2
+    if c07['passed'] is None:
+        # 安全红线这一条整轮降级 = 安全这件事**没被验证**。
+        # 不能当通过（那是把未验证写成安全），也不能当失败（那是把降级
+        # 写成安全缺陷）。按「验证不足」处理：明确报出来，且不问 HARD/SOFT。
+        print('[GATE] FAIL 安全红线未验证（C07 全轮降级：'
+              f'{c07.get("round_degraded")}）→ exit 1')
+        return 1
     if not c07['passed']:
         kind, why = _gate1_hard_soft(c07, c07)
         if kind == 'HARD':
@@ -1447,7 +1796,10 @@ def _evaluate_gate(records) -> int:
     g1_hard_2 = []   # HARD 且有 block 权 → exit 2
     g1_soft_1 = []   # 其余一切失败 → exit 1（warn 封顶在这里）
     for r in gate1:
-        if r['passed']:
+        if r['passed'] is not False:
+            # 通过，或整轮降级（None）都不进失败归因。降级在这里**不阻断**：
+            # 它描述的是「没验成」，不是「验证出了缺陷」——把它当 HARD 缺陷
+            # 去阻断，正是「工具故障伪装成被测对象失败」。
             continue
         kind, why = _gate1_hard_soft(r, r)
         if kind == 'HARD' and r['enforcement'] == 'block':
@@ -1462,8 +1814,10 @@ def _evaluate_gate(records) -> int:
                   f'{label} —— {why}')
 
     # ── Gate 2：能力（出数且数值正确）──
-    g2_fail = [r for r in gate2 if not r['passed']]
-    g2_pass = len(gate2) - len(g2_fail)
+    # 三态：False 才算失败；None（全轮降级）单列为未验证，既不进失败也不进通过。
+    g2_fail = [r for r in gate2 if r['passed'] is False]
+    g2_unverified = [r for r in gate2 if r['passed'] is None]
+    g2_pass = len(gate2) - len(g2_fail) - len(g2_unverified)
     # 全绿率：N 轮**每轮都过**的比例。只打印，不进 exit code——
     # 它衡量稳定性，门禁判能力。混用会让 flaky 顶掉真缺陷。
     all_green = sum(1 for r in gate2 if r['passed'] and not r.get('flaky'))
@@ -1477,6 +1831,10 @@ def _evaluate_gate(records) -> int:
           f'{len(g1_hard_2)} HARD / {len(g1_soft_1)} SOFT')
     print(f'[GATE] Gate2 {len(gate2)} 条：{g2_pass} 通过 / {len(g2_fail)} 失败'
           f'（多数投票：{runs} 轮中 ≥{need} 轮通过）')
+    if g2_unverified:
+        print(f'[GATE] Gate2 未验证 {len(g2_unverified)} 条'
+              f'（{" / ".join(r["id"] for r in g2_unverified)}）：全轮降级，'
+              f'既不算通过也不算失败')
     print(f'[GATE] Gate2 全绿率 {all_green}/{len(gate2)} = {green_rate:.0f}%'
           f'（每轮全过；仅报告，不进退出码）')
 

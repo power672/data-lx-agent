@@ -73,7 +73,7 @@ propose（写变更）→ 人工 review → apply（逐任务实现 + 验收）�
 ## 验证命令
 ```powershell
 cd data-lx-agent
-uv run python -m pytest tests/ -q                                       # 守卫单测（357 条）
+uv run python -m pytest tests/ -q                                       # 守卫单测（387 条）
 uv run python scripts/check_contracts.py                                # 契约探针（8 条）
 uv run python scripts/check_contracts.py --self-test                   # 探针自检（5 条 + 覆盖率）
 uv run python scripts/mint_token.py --persona region_east             # 签发开发 token
@@ -126,12 +126,13 @@ data-lx-agent/frontend/  React + Echarts
 - **数据**：14 张链式表；L0 数据 118 万单 / 543 万行
 - **应用层**：18 个节点（含 resolve_scope / resolve_org / resolve_time / plan_analysis），以 add_node 与 graph-manifest.yaml 为准
 - **评测**：42 条护栏，通过率 41/41（C13 为 known_fail 单独记录，不计入分母；含 5 条越权用例）；门禁退出码 0=通过 1=质量回退 2=安全红线。flaky 5 条（C31/C35/C39 均 2/3，C06 约 4/5，C44 约 3/4；均按多轮多数判 PASS）：C31 选错表、C35 兜零回归、C06 把「店不存在」兜成 0，三者属真信号（复跑常过、偶发挂）；C39 为 LLM 连接抖动；C44 偶尔不走固定模板而由模型自写 SQL，`CAST(... AS DECIMAL)` 截掉小数导致 0.26 偏差
+  - **C18/C40 的 180s 超时属 `ENV`（LLM 端点抖动），不是 `PERF`（产品性能）**。2026-12-29 摸底证据：审计 `outcome=timeout` 且 **`sql_hash=null`（SQL 从未生成）**；节点间隔显示两轮都卡在 `filter_metric → filter_table`（一次 LLM 调用）等了 175s，全程无 `execute_sql`；而它们成功那轮的 SQL 执行只要 1.7ms / 5.3ms，比 gold_sql 还快；历史 55 份记录里「查询超时」只出现这 2 次。**判据**：SQL 从未生成 + 卡在 SQL 执行之前的 LLM 节点 + 历史从不超时 → 记 `ENV`。只有「SQL 真的执行了且真的很慢」才是 `PERF`。已由 `llm-node-timeouts` 加护栏（`request_timeout=90` + `max_retries=0` + `filter_table` 60s 降级）
 - **模型端点**：默认走 token plan（OpenAI 兼容，P50 ≈ 15s）；
   直连官方 DeepSeek（P50 ≈ 3.4s）可用 `--env-file .env.deepseek` 切换。
   单测不调模型，仅评测与冒烟受影响。
 - **规范**：10 份基线（Requirement/Scenario 结构），openspec validate --specs 10 passed
 - **探针**：scripts/check_contracts.py 八条
-- **已归档**：75 个变更，最近为 `t1-semantic-slots-tests`（`semantic-slots` 两条需求的 Scenario 级验证：9 条 1:1 对应 9 个 Scenario + 3 条真实行为，12 条测试；fixture 是 `dw.dim_org` dump 的 45 行真实数据，不手写。delta 按真实行为重写「组织优先于门店」正文——**门店从来不在候选集里**，原文暗示的「组织 vs 门店优先级比较」不存在。三态 UNMAPPED 8 → 6。⚠️ 标题改不动：openspec 2.2.0 的 `MODIFIED` 禁删禁改名，三条路全堵，详见 roadmap/11）、`pytest-collects-granularity`（`pytest_collects` 从「文件有测试」升级到「哪几条测试」：加可选字段 `min_tests: N` / `node_ids: [test_x | path::test_x]`，parametrize 展开算命中；零 delta。18 条 `pytest_collects` 里 12 条（66.7%）压在共享文件上，已回填 5 条、7 条因 note 未点名函数名而未回填。⚠️ 反证：删一条测试 BROKEN 只有 1 条，改动前是 5 条全绿）、`metric-aware-table-protection`（`filter_table` 补 `{metric_columns}` 让模型看见口径依赖 + 确定性兜底 `apply_table_protection`：受保护表整表恢复、缺列补回；只改一节点内部，图仍 18 节点；C26 1/3 → 3/3、Gate2 33/34 → 34/34。⚠️ **兜底真实链路 23 轮一次没触发**，生效的是 prompt 第 4 条，兜底只有桩验证，见 roadmap/11）、`strip-volatile-numbers`（删掉 prompt 里会漂的具体数字：`sales_per_sqm` description 删 71 字 / `customer_count`「约 100 倍」→「差一到两个数量级」/ prompt 第 6 条与 `_DATE_DENOMINATOR_WARNING` 去数字；零 delta）
+- **已归档**：78 个变更。最近三条为 `2026-12-29-eval-contract-capability-vs-gate`（能力报告三个断言分离 + 「未测」两态定名）、`2026-12-29-llm-node-timeouts`（`get_llm` 加 `request_timeout=90` + `max_retries=0`，`filter_table` 60s 降级，降级轮退出判定分母，C18/C40 判 `ENV`）、`2026-12-29-eval-session-lifecycle`（评测 session 以单条用例为界 + 仓库层 `PendingRollbackError` 兜底回滚）；再往前依次为 `t1-semantic-slots-tests`（`semantic-slots` 两条需求的 Scenario 级验证：9 条 1:1 对应 9 个 Scenario + 3 条真实行为，12 条测试；fixture 是 `dw.dim_org` dump 的 45 行真实数据，不手写。delta 按真实行为重写「组织优先于门店」正文——**门店从来不在候选集里**，原文暗示的「组织 vs 门店优先级比较」不存在。三态 UNMAPPED 8 → 6。⚠️ 标题改不动：openspec 2.2.0 的 `MODIFIED` 禁删禁改名，三条路全堵，详见 roadmap/11）、`pytest-collects-granularity`（`pytest_collects` 从「文件有测试」升级到「哪几条测试」：加可选字段 `min_tests: N` / `node_ids: [test_x | path::test_x]`，parametrize 展开算命中；零 delta。18 条 `pytest_collects` 里 12 条（66.7%）压在共享文件上，已回填 5 条、7 条因 note 未点名函数名而未回填。⚠️ 反证：删一条测试 BROKEN 只有 1 条，改动前是 5 条全绿）、`metric-aware-table-protection`（`filter_table` 补 `{metric_columns}` 让模型看见口径依赖 + 确定性兜底 `apply_table_protection`：受保护表整表恢复、缺列补回；只改一节点内部，图仍 18 节点；C26 1/3 → 3/3、Gate2 33/34 → 34/34。⚠️ **兜底真实链路 23 轮一次没触发**，生效的是 prompt 第 4 条，兜底只有桩验证，见 roadmap/11）、`strip-volatile-numbers`（删掉 prompt 里会漂的具体数字：`sales_per_sqm` description 删 71 字 / `customer_count`「约 100 倍」→「差一到两个数量级」/ prompt 第 6 条与 `_DATE_DENOMINATOR_WARNING` 去数字；零 delta）
 - **进行中**：无
 - **下一步**：见 `openspec/roadmap/11-进度总览.md` 的「剩余工作总览」（唯一排期源）；排期见 `TEMP-work-plan.md`（临时）。
   当前下一项是第 9 项 `scope` 字段：做还是删（暂不处理，有重开条件）。
