@@ -94,12 +94,16 @@
     （⚠️ 原写 `detect_time` 系笔误；原写「零单测」也不准确，见 roadmap/11:175 更正）
   - 为什么算欠账：不是「等业务」，是「有需求、有实现、无验证」
   - 验收：`check_evidence --specs` 的 UNMAPPED 从 8 → 0
-  - **实际只做了 8 条里的 2 条（两侧语义槽，12 条测试）。**
-    原估 3.5 天里，前端契约 1 天 + 三路召回 1 天 + 其余 1 天仍在
-    （那 6 条不在本变更范围）。**三态 8 → 6，剩 6 条 UNMAPPED：**
+  - **实际只做了 8 条里的 3 条**（12 条测试 + 1 条 `no_machine_check`）。
+    原估 3.5 天里，前端契约 1 天 + 三路召回 1 天 + 其余 0.5 天仍在
+    （那 5 条不在本变更范围）。**三态 8 → 5，剩 5 条 UNMAPPED：**
     `conversation-storage#存储位置` / `#前端契约`、
-    `retrieval-contract#三路召回参数` / `#三路缺一不可` / `#融合规则`、
-    `semantic-slots#节点契约一致`（后者已有 graph-manifest 校验，应能直接 MAPPED）。
+    `retrieval-contract#三路召回参数` / `#三路缺一不可` / `#融合规则`。
+    ✅ `semantic-slots#节点契约一致` 已处理，但**不是** MAPPED——判据
+    `check_graph_manifest.py` 早就有、实测 PASS，只是不属 `check_evidence`
+    任何一种 check 类型（没有「跑脚本断言退出码 0」这种），故记
+    `no_machine_check` + 待升级项 `check: script_exit_zero`。
+    ⚠️ 这条在表里与真欠账长得一样，是**口径失真**而非欠账。
 
 - [x] **T2 · 会话写入契约三件套** —— 1 天 ✅ 6cce5b1
   （含 T2b「落库失败可见」，同一变更内完成）
