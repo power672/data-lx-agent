@@ -13,6 +13,9 @@
 """
 
 import asyncio
+import ast
+import inspect
+import textwrap
 
 from app.agent.nodes.filter_table import (
     apply_table_protection,
@@ -268,3 +271,129 @@ def test_table_not_recalled_is_reported_not_invented():
     assert set(missing) == {"dws_store_day", "dim_store"}
     assert restored == []
     assert [t["name"] for t in table_infos] == ["ads_store_month"]
+
+
+# ── 五、集成点在路径上（守卫 + 反证）──────────────────────────────────────
+#
+# 为什么需要这两条：上面 11 条全在测 `apply_table_protection` **函数本身**，
+# 它们全部通过也证明不了「filter_table 会调它」。若有人删掉 filter_table 里
+# 那一行调用，11 条一条都不会红——函数还在，只是没人用。
+#
+# ⚠️ 刻意不用 `mock.assert_called`：mock 只看「被调用过」这个事实。
+# 若调用写在分支里（例如 `if protected:`），而当前用例走的分支不满足条件，
+# mock 依然会通过——它证明的是「这行代码存在」，不是「这条路径会走到」。
+# 所以用**计数器 + 明确的分支输入**：给定「表被剪掉」这个输入，调用次数必须
+# 恰好是 1 次。多一次是重复保护，零次是漏调，都能抓住。
+
+
+def _count_protection_calls(monkeypatch, module, *, strip_call_in_source=False):
+    """包一层计数器替换 `apply_table_protection`，返回计数器（单元素 list）。
+
+    `strip_call_in_source=True` 时**真的从源码里删掉那行调用**再编译，
+    用来模拟「有人改代码时漏了这行」。这比 monkeypatch 成 no-op 更接近漏调：
+    no-op 仍然会执行一次（计数器仍是 1），根本抓不住。
+
+    编译后的函数用 `module.__dict__` 作 globals——必须是**同一个** dict，
+    否则 `monkeypatch.setattr(module, ...)` 打不到它，桩 LLM 也传不进去。
+    """
+    calls = [0]
+    original = module.apply_table_protection
+
+    def counting_wrapper(*args, **kwargs):
+        calls[0] += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(module, "apply_table_protection", counting_wrapper)
+
+    if not strip_call_in_source:
+        return calls, module.filter_table
+
+    # 从源码里抹掉调用：把 `restored, patched, missing = apply_table_protection(...)`
+    # 整段替换成空赋值，并保留后面的日志分支（那里会引用这三个名字）。
+    source = inspect.getsource(module.filter_table)
+    node = ast.parse(textwrap.dedent(source)).body[0]
+    call_stmt = None
+    for stmt in node.body:
+        if (
+            isinstance(stmt, ast.Assign)
+            and isinstance(stmt.value, ast.Call)
+            and isinstance(stmt.value.func, ast.Name)
+            and stmt.value.func.id == "apply_table_protection"
+        ):
+            call_stmt = stmt
+            break
+    assert call_stmt is not None, "源码里找不到 apply_table_protection 的调用，守卫已失效"
+
+    # 用等价的空赋值替换（保持后续 `restored/patched/missing` 可用）
+    node.body[node.body.index(call_stmt)] = ast.parse(
+        "restored, patched, missing = [], [], []"
+    ).body[0]
+
+    patched_source = ast.unparse(ast.fix_missing_locations(node))
+    # globals 传 module.__dict__ 本身：与 monkeypatch 的目标是同一个 dict
+    exec(compile(patched_source, "<filter_table_without_protection>", "exec"), module.__dict__)
+    return calls, module.filter_table
+
+
+def _run_node(monkeypatch, node_func, module, llm_result, metric_infos):
+    """用桩 LLM 跑一次给定节点函数，返回最终表清单。"""
+    fake_chain = _FakeChain(llm_result)
+    monkeypatch.setattr(module, "PromptTemplate", lambda **kwargs: _FakePrompt())
+    monkeypatch.setattr(module, "JsonOutputParser", lambda: fake_chain)
+
+    table_infos = _tables()
+    state = {
+        "query": "2026 年 11 月的坪效是多少",
+        "table_infos": table_infos,
+        "metric_infos": metric_infos,
+    }
+    asyncio.run(node_func(state, _FakeRuntime({"llm": _FakeLlm()})))
+    return table_infos
+
+
+def test_protection_is_invoked_in_filter_table_path(monkeypatch):
+    """① `filter_table` 的路径上，保护恰好被调用一次。
+
+    输入刻意选「表会被剪掉」那个分支：桩 LLM 只返回 `ads_store_month`，
+    而 `sales_per_sqm` 点名了 `dws_store_day` —— 这正是生产中触发保护的情形。
+    计数 == 1 同时排除了两种退化：漏调（0）与重复保护（2）。
+    """
+    import app.agent.nodes.filter_table as mod
+
+    calls, node_func = _count_protection_calls(monkeypatch, mod)
+    table_infos = _run_node(
+        monkeypatch, node_func, mod,
+        llm_result={"ads_store_month": ["store_id", "month_key", "gmv"]},
+        metric_infos=[_sales_per_sqm()],
+    )
+
+    assert calls[0] == 1, f"保护应被调用 1 次，实际 {calls[0]} 次（0=漏调，>1=重复）"
+    # 顺带确认这次调用真的生效了（计数 1 但没起作用同样没意义）
+    assert "dws_store_day" in [t["name"] for t in table_infos]
+
+
+def test_protection_guard_catches_missing_invocation(monkeypatch):
+    """② 反证：**从源码里删掉那行调用**后，① 必须红。
+
+    这一步的意义：证明 ① 是「能抓住漏调」的守卫，不是永远绿的断言。
+    若把保护调用删掉，① 的计数会是 0；这里直接断言这个 0，等于断言
+    「① 在漏调时一定会失败」。
+
+    ⚠️ 不能只是 monkeypatch 成 no-op：no-op 仍然会被执行一次，计数器仍是 1，
+    根本抓不住漏调。必须真的从源码里删掉那行。
+    """
+    import app.agent.nodes.filter_table as mod
+
+    calls, node_func = _count_protection_calls(
+        monkeypatch, mod, strip_call_in_source=True
+    )
+    table_infos = _run_node(
+        monkeypatch, node_func, mod,
+        llm_result={"ads_store_month": ["store_id", "month_key", "gmv"]},
+        metric_infos=[_sales_per_sqm()],
+    )
+
+    # 漏调时计数为 0 —— 即 ① 里的 `assert calls[0] == 1` 会失败
+    assert calls[0] == 0, "删掉调用后计数仍非 0，说明 ① 抓不住漏调"
+    # 而且保护确实没生效（表真的丢了）——这是「① 会红」的物质基础
+    assert "dws_store_day" not in [t["name"] for t in table_infos]

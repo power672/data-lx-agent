@@ -63,7 +63,7 @@
 
 ---
 
-## 二、迭代时间线（71 个归档变更）
+## 二、迭代时间线（73 个归档变更）
 
 ### 阶段一：2026-12-05 · 初建期（16 个）
 
@@ -95,7 +95,7 @@
 `baseline-consistency`（eval 退出码、recall 异常隔离、5 条探针）、
 `openspec-compliance`（9 份基线改写为 Requirement/Scenario，`archive` 可用）
 
-### 阶段四：2026-12-11 ~ 12-28 · 工具治理与权限加固（47 个）
+### 阶段四：2026-12-11 ~ 12-29 · 工具治理与权限加固（49 个）
 
 把"靠人"的地方变成"靠机器"：
 
@@ -145,10 +145,12 @@
 `graph-traversal-test`（迁 `test_agent_mock` 进 `tests/` 守图拓扑：三路召回各断言一次 + 重试耗尽留 `state["error"]`；删零断言的 `test_agent_e2e`）、
 `eval-gate-split`（门禁分层：Gate1 确定性 / Gate2 多数投票 + 全绿率；Gate1 失败分 HARD/SOFT 归因，避免把能力抖动报成安全漏洞）、
 `result-invariants`（结果层不变量：占比自吞分母 / 零兜底，接进 execute_sql 与审计、评测透传；原三条，I2 全 NULL 实测 6/6 误报后删除——它标记的是正确答案）、
-`metric-formula-to-agent`（结构化口径到达模型：payload 加 `formula` / `MetricInfoState` 透传 / prompt 渲染「口径：」行 + 天数警告；delta 按新增基线四问落在 `metric-governance`，未新开基线；对照实验证明 A、B 各自有效但都不充分）
+`metric-formula-to-agent`（结构化口径到达模型：payload 加 `formula` / `MetricInfoState` 透传 / prompt 渲染「口径：」行 + 天数警告；delta 按新增基线四问落在 `metric-governance`，未新开基线；对照实验证明 A、B 各自有效但都不充分）、
+`strip-volatile-numbers`（删掉 prompt 里会漂的具体数字：`sales_per_sqm` description 删 71 字 / `customer_count`「约 100 倍」→「差一到两个数量级」/ prompt 第 6 条与告警常量去数字；零 delta）、
+`metric-aware-table-protection`（`filter_table` 补 `{metric_columns}` + 确定性兜底 `apply_table_protection`：受保护表整表恢复、缺列补回；只改一节点内部，图仍 18 节点；零 delta。⚠️ 兜底在真实链路 23 轮零触发，生效的是 prompt）
 
-> **交叉校验**：16 + 4 + 4 + 47 = **71**，与 §二 标题的「71 个归档变更」
-> 及 `openspec/changes/archive/` 的实际目录数一致（2026-12-28 实查 = 71）。
+> **交叉校验**：16 + 4 + 4 + 49 = **73**，与 §二 标题的「73 个归档变更」
+> 及 `openspec/changes/archive/` 的实际目录数一致（2026-12-29 实查 = 73）。
 
 ---
 
