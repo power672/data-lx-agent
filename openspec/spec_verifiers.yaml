@@ -302,13 +302,52 @@ mappings:
   # 一直没登记——这说明 UNMAPPED 里混着「真欠账」和「忘了登记」两种，
   # 正是三态化要分开的东西。
   #
-  # ⚠️ 「存储位置」与「前端契约」**本次刻意不补**，留 UNMAPPED：
+  # ⚠️ 「存储位置」与「前端契约」曾**刻意不补**，留 UNMAPPED：
   #    · 存储位置：可以写 `SELECT COUNT(*) FROM information_schema.tables ...` 得 2，
   #      但那证明的是「表在」，而需求要的是「读写只落 chat 库、不往 meta/dw 写」。
-  #      用一个「表存在」的判据冒充「不跨库写」，是本次要消灭的那种假映射。
+  #      用一个「表存在」的判据冒充「不跨库写」，是那时要消灭的那种假映射。
+  #      ✅ **2026-12-30 已由 `chat-storage-location-tests` 改为四层判据**
+  #      （ORM / 配置 / 接线 / 真库负向），非「表在」单条——见下面
+  #      `conversation-storage#存储位置` 那条。边界仍如实写在它的 note 里。
   #    · 前端契约：`dwx_thread_id` 是纯字面，`abort` 顺序没有任何测试。
-  #      两者都属于 B 档（需先写测试），见 roadmap/11 待升级项「需求映射 B 档 8 条」。
+  #      它仍是 B 档（需先写测试），见 roadmap/11 待升级项「需求映射 B 档 8 条」。
   #   宁可让它们留在 UNMAPPED 里看得见，也不登记一条不能证明需求的判据。
+
+  "conversation-storage#存储位置":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_chat_storage_location.py
+    node_ids:
+      - test_orm_chat_tables_only_on_chat_base
+      - test_chat_manager_bound_to_distinct_chat_database
+      - test_chat_wiring_only_touches_chat_manager
+      - test_information_schema_conversation_lives_only_in_chat_db
+    note: >-
+      四层判据（ORM / 配置 / 接线 / 真库负向），**不是**「表在」单条
+      （2026-12-30 `chat-storage-location-tests`）：
+      ① ORM 层 `test_orm_chat_tables_only_on_chat_base`：`ChatBase.metadata.tables`
+         == {conversation, chat_turn}；两张表的 `__table__.metadata` 就是 ChatBase；
+         import meta 模型后 `Base.metadata` 不含这两张表（先 import 才不空转）。
+         反证：Conversation 改继承 meta 的 Base → 红（`ChatBase.metadata` 只剩 chat_turn）。
+      ② 配置层 `test_chat_manager_bound_to_distinct_chat_database`：chat manager 的
+         database == "chat"，与 meta / dw 两两不同，三个 `db_config` 不共享对象。
+         反证：chat manager 改绑 `app_config.db_meta` → 红（'meta' != 'chat'）。
+      ③ 接线层 `test_chat_wiring_only_touches_chat_manager`（正面回答旧反对意见的关键）：
+         monkeypatch 三个 manager 的 `session_factory` 为 spy，`get_chat_session()`
+         只触发 chat；`get_chat_repository` 的 session 依赖**声明为** get_chat_session；
+         `QueryService._load_chat_history` / `_persist_turn` 的 meta/dw 仓储传
+         exploding 替身（一碰就抛），两者只调 `self.chat_repository`。
+         反证：`get_chat_repository` 依赖改 `Depends(get_meta_session)` → 红。
+      ④ 真库层 `test_information_schema_conversation_lives_only_in_chat_db`：
+         information_schema.tables 里三库中只有 chat 有这两张表（2 行全在 chat）；
+         chat 库 BASE TABLE == 2（「只含两张表」）；meta/dw 中
+         `column_name IN ('thread_id','turn_no')` 计数 == 0（负向侧）。
+         连不上 MySQL 时 `pytest.skip`（换机器不红）。
+         反证：`_fetch_rows` 返回伪造的 ("meta","chat_turn") 行 → 红。
+      ⚠️ **覆盖边界（诚实写清）**：这四层证明的是「**结构上只能走 chat** +
+         **真库里 meta/dw 无会话表/列**」，**不证明运行期绝无对 meta/dw 的会话写**
+         ——例如某节点绕过 repository 直接用 meta session 写会话记录，本组看不见。
+         要抓它得在三个 manager 上装 audit spy，本次未做。
+    owner: 会话存储负责人
 
   "conversation-storage#表契约":
     check: file_contains
