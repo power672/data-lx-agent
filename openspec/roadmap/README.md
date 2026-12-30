@@ -63,7 +63,7 @@
 
 ---
 
-## 二、迭代时间线（82 个归档变更）
+## 二、迭代时间线（83 个归档变更）
 
 ### 阶段一：2026-12-05 · 初建期（16 个）
 
@@ -95,7 +95,7 @@
 `baseline-consistency`（eval 退出码、recall 异常隔离、5 条探针）、
 `openspec-compliance`（9 份基线改写为 Requirement/Scenario，`archive` 可用）
 
-### 阶段四：2026-12-11 ~ 12-30 · 工具治理与权限加固（58 个）
+### 阶段四：2026-12-11 ~ 12-30 · 工具治理与权限加固（59 个）
 
 把"靠人"的地方变成"靠机器"：
 
@@ -157,9 +157,10 @@
 `chat-storage-location-tests`（`conversation-storage#存储位置` 补 4 条测试 `tests/test_chat_storage_location.py`：ORM / 配置 / 接线 / 真库负向，**每条附反证**；`spec_verifiers.yaml` 改 `pytest_collects` + 4 个 `node_ids` 并诚实写清覆盖边界（不证明运行期绝无对 meta/dw 的会话写，那要 audit spy 未做）；三态 49/24/5 → **50/24/4**、单测 396 → 400）、
 `retrieval-contract-tests`（`retrieval-contract` 3 条需求 UNMAPPED → MAPPED：融合规则 5 条 + 三路缺一不可 5 条（3 路 parametrize，collect 7 条）+ 三路召回参数 3 条，共 13 个 `def test_`（collect 15 条），纯假件不连 Qdrant/ES，**每条附反证**；`spec_verifiers.yaml` 三条改 `pytest_collects` + `node_ids` 逐条点名，note 写清边界（三路缺一不可只测「降级不静默」；三路召回参数为 partial——「改动须走变更规则 / 三轮评测」= Inspection 不在判据内）；`L0_MAP` 的「三路缺一不可」改指 `test_retrieval_contract(13)`；零 delta；三态 50/24/4 → **53/24/1**、单测 400 → 415）、
 `script-exit-zero-check`（`check_evidence` 新增 check 类型 `script_exit_zero`：跑命令断言退出码 0（`cmd` 必填非空 `list[str]`、`cwd` 可选、`timeout_s` 默认 120、不走 shell；exit 0 → PASS，exit≠0/超时/找不到命令/非法配置 → BROKEN 带 exit code + 输出尾部截断）；新增单测 `tests/test_check_evidence_script_exit_zero.py` 15 条；`semantic-slots#节点契约一致` 由 `no_machine_check` 改 `script_exit_zero`（`cmd: [uv, run, python, app/scripts/check_graph_manifest.py]`，`cwd: data-lx-agent`，实测 exit 0）；零 delta；三态 53/24/1 → **54/23/1**、单测 415 → 430）
+`frontend-contract-tests`（`conversation-storage#前端契约` 补 7 条前端测试：`frontend/src/lib/session.test.ts` 4 条 node 纯函数（`dwx_thread_id` 键 / 已有键不覆盖 / `setThreadId` / 幂等）+ `frontend/src/App.test.tsx` 3 条 jsdom Scenario（切会话先 `abort` 再写 `dwx_thread_id` 再 `fetch` 目标会话再 `restore`；`newThread` 同构）；装 `jsdom ^31.3.0` + `@testing-library/react ^16.3.3`（devDeps），`vite.config.ts` include 改 `src/**/*.test.{ts,tsx}`（全局 node，Scenario 用文件头 `// @vitest-environment jsdom` per-file）；登记 `script_exit_zero`（`cmd: [node, node_modules/vitest/vitest.mjs, run]`、`cwd: data-lx-agent/frontend`、`timeout_s: 180`；不用 `[npm, run, test]`：Windows 上 `npm` 是 `npm.cmd`，不带 shell 的 `subprocess.run` 实测抛 FileNotFoundError）；反证：删 `handleSelect` 的 `abort()` → App.test 红、改 `session.ts` 的 `KEY` → session.test 4 条全红；零 delta；三态 54/23/1 → **55/23/0**、UNMAPPED 归零；前端 vitest 11 passed（原 4 + 新 7），pytest 仍 430）
 
-> **交叉校验**：16 + 4 + 4 + 58 = **82**，与 §二 标题的「82 个归档变更」
-> 及 `openspec/changes/archive/` 的实际目录数一致（2026-12-30 实查 = 82）。
+> **交叉校验**：16 + 4 + 4 + 59 = **83**，与 §二 标题的「83 个归档变更」
+> 及 `openspec/changes/archive/` 的实际目录数一致（2026-12-30 实查 = 83）。
 > ⚠️ 阶段四标题原写 50，实际正文列了 51 条（标题与正文差了 1，长期未被发现）；补齐新变更后统一为 58。
 
 ---

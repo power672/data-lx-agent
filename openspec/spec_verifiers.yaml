@@ -310,7 +310,13 @@ mappings:
   #      （ORM / 配置 / 接线 / 真库负向），非「表在」单条——见下面
   #      `conversation-storage#存储位置` 那条。边界仍如实写在它的 note 里。
   #    · 前端契约：`dwx_thread_id` 是纯字面，`abort` 顺序没有任何测试。
-  #      它仍是 B 档（需先写测试），见 roadmap/11 待升级项「需求映射 B 档 8 条」。
+  #      ✅ **2026-12-30 已由 `frontend-contract-tests` 补测并登记 MAPPED**：
+  #      `src/lib/session.test.ts` 4 条（键名 dwx_thread_id / 已有键不覆盖 /
+  #      setThreadId / 幂等）+ `src/App.test.tsx` 3 条（jsdom Scenario：
+  #      handleSelect 先 abort 再 setItem 再 fetch 目标；newThread 同构）；
+  #      登记 `script_exit_zero`（`cmd: [node, node_modules/vitest/vitest.mjs, run]`，
+  #      `cwd: data-lx-agent/frontend`，exit 0 即 PASS）——由 `--specs` 真跑前端套件。
+  #      本基线 8 条**全部 MAPPED**，B 档清零。
   #   宁可让它们留在 UNMAPPED 里看得见，也不登记一条不能证明需求的判据。
 
   "conversation-storage#存储位置":
@@ -405,6 +411,39 @@ mappings:
       列表路径 "/api/conversations" 在同文件第 75 行。
       行为侧由 test_owner_scope 的 14 条覆盖（列表/详情/删除各自的正反用例）。
       ⚠️ 不覆盖「不得改变 /api/query 的 SSE 四字段」——那是 sse-protocol 的事。
+
+  "conversation-storage#前端契约":
+    check: script_exit_zero
+    cmd: [node, node_modules/vitest/vitest.mjs, run]
+    cwd: data-lx-agent/frontend
+    timeout_s: 180
+    note: >-
+      覆盖 2 条正文 bullet（`dwx_thread_id` 键 / 刷新恢复）+ Scenario「切换会话先 abort」。
+      为什么用 `script_exit_zero` 而不是 `pytest_collects`：前端测试是 vitest，
+      `pytest_collects` 只跑 pytest 的 `--collect-only`，跑不到它（这正是本条
+      2026-12-24 到 12-30 之间一直 UNMAPPED 的根因）。
+      ⚠️ 命令为何是 `[node, node_modules/vitest/vitest.mjs, run]` 而不是 `[npm, run, test]`：
+      Windows 上 `npm` 是 `npm.cmd`（批处理），`subprocess.run(['npm', ...])`
+      不带 shell 时抛 FileNotFoundError（WinError 2）——实测。`node` + `vitest.mjs`
+      直接起 node 进程，跨平台一致，也绕开 npm 脚本层的包装开销。
+      （用 `npm.cmd` + shell 也能跑，但 `script_exit_zero` 明确禁 `shell=True`。）
+      本轮实际跑的是整个前端套件 3 个文件 11 条：
+        · src/sse.test.ts 4 条（既有，SSE 解析契约，node 环境）
+        · src/lib/session.test.ts 4 条（新）：键名恰为 `dwx_thread_id` /
+          已有键不覆盖写且不调 randomUUID / setThreadId / 两次调用幂等
+        · src/App.test.tsx 3 条（新，jsdom）：Scenario「切换会话先 abort」
+          ——事件顺序数组断言 abort() → setItem(dwx_thread_id=目标) →
+          fetch(/api/conversations/目标) 的真实调用序（不是读源码正则），
+          且断言 restore 收到目标会话的 turns；另 2 条：恢复后 localStorage 键
+          是目标 id、newThread 同构（spec 文字外、同一不变式的另一入口）。
+      ⚠️ 覆盖边界（诚实写清）：本组证明「这次运行里这 3 个文件 11 条全过」。
+      不证明真实浏览器渲染（jsdom 不是真浏览器）；不证明后端真的按 thread_id
+      返回对应 turns（App.test 的 fetch 是 mock）；sse.test.ts 是既有套件，
+      不是本次新增的判据。
+      ⚠️ 反证（2026-12-30）：删 handleSelect 的 `abort()` → App.test 红
+      （`expected -1 to be greater than or equal to 0`）；
+      改 session.ts 的 `KEY = 'dwx_thread_id'` → session.test 4 条全红。
+    owner: 前端负责人
 
   "conversation-storage#已知限制":
     check: no_machine_check

@@ -101,12 +101,16 @@
     （`chat-storage-location-tests`，四层判据）；
     ~~`retrieval-contract#三路召回参数` / `#三路缺一不可` / `#融合规则`~~ ✅ 12-30
     补 13 条行为级测试登记 MAPPED（`retrieval-contract-tests`，A/B/C 三组，
-    纯假件，逐条附反证）/ `#前端契约`（余下 1 条）。
+    纯假件，逐条附反证）/ ~~`#前端契约`~~ ✅ 12-30 补前端测试登记 MAPPED（`frontend-contract-tests`）。
     ✅ `semantic-slots#节点契约一致`：2026-12-29 记 `no_machine_check`（口径失真），
     **2026-12-30 已由 `script-exit-zero-check` 抬成 MAPPED**——`check_evidence` 新增
     `script_exit_zero`（跑命令断言退出码 0），spec_verifiers 改
     `cmd: [uv, run, python, app/scripts/check_graph_manifest.py]` + `cwd: data-lx-agent`（实测 exit 0）。
     三态 53/24/1 → **54/23/1**，单测 415 → 430。
+    ✅ `conversation-storage#前端契约`：2026-12-30 由 `frontend-contract-tests` 补测
+    （`frontend/src/lib/session.test.ts` 4 条 node + `frontend/src/App.test.tsx` 3 条 jsdom Scenario），
+    登记 `script_exit_zero`（`cmd: [node, node_modules/vitest/vitest.mjs, run]`、`cwd: data-lx-agent/frontend`），
+    三态 54/23/1 → **55/23/0**（UNMAPPED 归零；前端测试 11 passed，pytest 仍 430）。
 
 - [x] **T2 · 会话写入契约三件套** —— 1 天 ✅ 6cce5b1
   （含 T2b「落库失败可见」，同一变更内完成）
@@ -495,10 +499,16 @@ C02 是分母位置错，C27 是分母写死——同属「不遵守指标口径
 
 **本阶段的剩余顺序（2026-12-30 重排）：**
 
-1. **补 1 条 UNMAPPED**（1 天）——`conversation-storage#前端契约`（`retrieval-contract` 3 条已由
-   `retrieval-contract-tests` 12-30 补掉。「前端契约」旧口径「要建前端测试框架」已过时：
-   框架已有 vitest ^5.1.2、`npm run test` 4 passed，缺 jsdom + Scenario 行为测试；
-   判据类型 `script_exit_zero` 已由 `script-exit-zero-check` 12-30 就绪）
+1. ~~**补 1 条 UNMAPPED**（1 天）~~ ✅ 已完成（`frontend-contract-tests`，2026-12-30）——
+   `conversation-storage#前端契约` 补前端测试：`frontend/src/lib/session.test.ts` 4 条（node，`dwx_thread_id` 键 /
+   已有键不覆盖 / `setThreadId` / 幂等）+ `frontend/src/App.test.tsx` 3 条（jsdom per-file，断言事件顺序
+   `abort` → `setItem:dwx_thread_id=T2` → `fetch:/api/conversations/T2`，restore 由渲染出目标会话 turns 验证；
+   含 `newThread` 先 abort 同构条）；装 `jsdom ^31.3.0` + `@testing-library/react ^16.3.3`（devDeps），
+   `vite.config.ts` include 改 `src/**/*.test.{ts,tsx}`；映射登记 `script_exit_zero`
+   （`cmd: [node, node_modules/vitest/vitest.mjs, run]`、`cwd: data-lx-agent/frontend`、`timeout_s: 180`；
+   ⚠️ 不用 `[npm, run, test]`：Windows 下 `npm` 是 `npm.cmd`，`subprocess.run` 不带 shell 抛 FileNotFoundError）；
+   三态 54/23/1/78 → **55/23/0/78**（UNMAPPED 归零），前端 vitest 11 passed（原 4 + 新 7），pytest 仍 430。
+   两条反证：删 `handleSelect` 的 `abort()` → App.test 红；改 `session.ts` 的 `KEY` → session.test 4 条全红
 2. **E4**（2 天）——补用例的过程会告诉你它还缺不缺
 3. ~~`eval-contract#能力报告` 的三个断言补测试~~ ✅ 已完成（`capability-report-tests`，
    2026-12-30）：`tests/test_capability_report.py` 9 条，三条断言各附反证；
@@ -530,6 +540,7 @@ C02 是分母位置错，C27 是分母写死——同属「不遵守指标口径
 
 > 待升级项表里「等业务条件」的、已定不做的、待澄清的——**全文见 `roadmap/11` 的
 > 「待升级项与触发条件」表**（该表共 **66** 条有效条目，其中 5 条已整条划掉、
+> B 档「需求映射 B 档 8 条」已清零（`frontend-contract-tests` 12-30）、
 > 1 条（`L0_MAP` 验证器说明）已修复关闭，1 条（关键路径单步超时）已处理关闭，
 > 1 条（`eval-contract#能力报告` 零测试守护）已修复关闭；
 > 数据行 73 条 —— `roadmap/11:120-135` 与 `:156-214` 两段，跨过 `:137-154` 那段引用块）。
@@ -578,7 +589,7 @@ C02 是分母位置错，C27 是分母写死——同属「不遵守指标口径
 | 类别 | 项数 | 备注 |
 |---|---|---|
 | S（阶段一 · 补机制） | 6 | S1-S6，其中 S4 不启动 |
-| T（阶段二 · 补欠账） | 3 | T1-T3（**T1 只完成 8 条里的 3 条**，当时剩 5 条 UNMAPPED；12-30 已补掉 `#存储位置` 与 `retrieval-contract` 三条，余下 1 条 `#前端契约`，见 T1 正文） |
+| T（阶段二 · 补欠账） | 3 | T1-T3（**T1 的 B 档 8 条已全部处理完**：12-29 补 3 条，12-30 补 `#存储位置`、`retrieval-contract` 三条、`#前端契约`（`frontend-contract-tests`），UNMAPPED 归零） |
 | E（阶段二点五 · 评测与口径） | 9 | E1-E5（**E3 摸底否决，记为 `[-]`**；实际执行为 E3'：口径到达模型；E3''：删 prompt 里会漂的数字；E3'''：表保护，含 2 条集成点守卫；**E4'：`pytest_collects` 节点级断言**；**E5：全量基线 + 三处口径修正**，产出 `eval-contract#能力报告`） |
 | 合计 | 18 | `[x]` 15 · `[-]` 1 · `[~]` 0 · `[ ]` 2 |
 
@@ -589,7 +600,7 @@ C02 是分母位置错，C27 是分母写死——同属「不遵守指标口径
 
 | 数 | 来源 | 备注 |
 |---|---|---|
-| ② **66 条有效** | `roadmap/11` 待升级项表：**73 数据行 − 7 条已关闭**（5 条整条划掉：含 `L214`「`check_evidence` 缺 `script_exit_zero`」已由 `script-exit-zero-check` 修复 + `L174` `L0_MAP` 已修复 + `L221`「关键路径单步超时」已由 `llm-node-timeouts` 处理。⚠️ 旧文写「6 条已关闭 / 4 条划掉 + 3 个单项」，4+3=7 自相矛盾；今按实查 7 条改） | 2026-12-30 机械统计（脚本数「连续 `\|` 行 − 分隔行 − 表头行」，非手数：73/6/67）。较上一版 70/4/66 的变化：① 新增 L210 / L211 / L212 三行；② L211、L212 归到「已关闭」。⚠️ 该表被 `:137-154` 的引用块切成两段，**按行号手数必然只数到第一段（16 行）**——本行数与 L206 那条待升级项是同一个坑，故全程用脚本 |
+| ② **66 条有效** | `roadmap/11` 待升级项表：**73 数据行 − 7 条已关闭**（5 条整条划掉：含 `L214`「`check_evidence` 缺 `script_exit_zero`」已由 `script-exit-zero-check` 修复 + `L174` `L0_MAP` 已修复 + `L221`「关键路径单步超时」已由 `llm-node-timeouts` 处理。⚠️ 旧文写「6 条已关闭 / 4 条划掉 + 3 个单项」，4+3=7 自相矛盾；今按实查 7 条改。**B 档行（需求映射 B 档 8 条）12-30 已清零**，但该行未整条划掉，仍计在「有效」里） | 2026-12-30 机械统计（脚本数「连续 `\|` 行 − 分隔行 − 表头行」，非手数：73/6/67）。较上一版 70/4/66 的变化：① 新增 L210 / L211 / L212 三行；② L211、L212 归到「已关闭」。⚠️ 该表被 `:137-154` 的引用块切成两段，**按行号手数必然只数到第一段（16 行）**——本行数与 L206 那条待升级项是同一个坑，故全程用脚本 |
 | ② **3 条触发已满足** | 状态表 / `check_graph_manifest` 不校验 reads·writes / 评测产物 | 2026-12-29 复核后**由 4 条改为 3 条**：原列的 `L0_MAP` 验证器说明（L164）与 评测 FAIL 归因（L170）**已被 `l0map-value-check`（12-25）与 `eval-fail-triage` 实际修掉**，只是表格未标；`check_graph_manifest` reads·writes 的第 3 次仍未出现，是真正在等的 |
 | 阶段三 **53** 条 | 上表 66 条有效里，末列语义为「等触发」的那部分 | 其余 13 条：2 条不做 · 2 条不排期 · 7 条未修 · 2 条末列已写「已实测/已发生」（2+2+7+2+53 = 66 ✓，与「有效 66」自洽）。⚠️ 分类按末列文本机械判定，不是人读；口径未固化前，**这条只当参考，真值以「有效 66」为准** |
 | 全量 19 次 / 全绿 8 次 | `eval/results/` 中 `total ≥ 39` 的 JSON 逐份统计 | 8/19 = 42%，2026-12-28 实查 |

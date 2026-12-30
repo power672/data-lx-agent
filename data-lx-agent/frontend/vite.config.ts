@@ -8,11 +8,12 @@ import { defineConfig } from 'vitest/config'
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  // 4 条测试全是纯函数测试（applyChunk / consumeBlock），不渲染组件，
-  // 所以不需要 jsdom / happy-dom / @testing-library。
+  // 全局 node 环境：sse.test.ts（4 条纯函数）与 lib/session.test.ts（4 条 localStorage 纯函数）都留在 node，更轻。
+  // Scenario 测试（App.test.tsx，要渲染组件）用文件头 `// @vitest-environment jsdom` 单独切环境，
+  // 不改这里的全局 node——否则纯函数测试会被迫起 DOM。
   test: {
     environment: 'node',
-    include: ['src/**/*.test.ts'],
+    include: ['src/**/*.test.{ts,tsx}'],
   },
   server: {
     port: 5173,
