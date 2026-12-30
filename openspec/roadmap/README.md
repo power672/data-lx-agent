@@ -63,7 +63,7 @@
 
 ---
 
-## 二、迭代时间线（78 个归档变更）
+## 二、迭代时间线（79 个归档变更）
 
 ### 阶段一：2026-12-05 · 初建期（16 个）
 
@@ -95,7 +95,7 @@
 `baseline-consistency`（eval 退出码、recall 异常隔离、5 条探针）、
 `openspec-compliance`（9 份基线改写为 Requirement/Scenario，`archive` 可用）
 
-### 阶段四：2026-12-11 ~ 12-29 · 工具治理与权限加固（54 个）
+### 阶段四：2026-12-11 ~ 12-30 · 工具治理与权限加固（55 个）
 
 把"靠人"的地方变成"靠机器"：
 
@@ -152,11 +152,12 @@
 `t1-semantic-slots-tests`（`semantic-slots` 两条需求的 Scenario 级验证：9 条 1:1 对应 9 个 Scenario + 3 条真实行为，12 条测试；fixture 是 `dw.dim_org` dump 的 45 行真实数据。delta 按真实行为重写「组织优先于门店」的正文——**门店从来不在候选集里**，原文暗示的「优先级比较」不存在。三态 UNMAPPED 8 → 6。⚠️ 标题改不动：openspec 2.2.0 禁止 Scenario 改名，见 roadmap/11）、
 `eval-session-lifecycle`（评测工具自身的 session 缺陷：生命周期以**单条用例**为界、结束时显式 `await session.rollback()`；`dw_mysql_repository` 查询入口包 `try/except (PendingRollbackError, DBAPIError)` 尽力回滚后**原样抛出**、不静默重试。5 条测试 + 3 次缺陷注入，把 `eval-contract#工具可信性` 从 UNMAPPED 抬成 MAPPED）、
 `llm-node-timeouts`（关键路径护栏：`get_llm` 加 `request_timeout=90` + **显式 `max_retries=0`**（不设则 SDK 默认重试 2 次，实测 5s 超时会被拖成 16.49s，换算到 90s 就冲破 180s 预算）；`filter_table` 单步 60s 超时 + 降级保留全部候选表；**降级轮退出判定分母**，全轮降级 → `passed=None` 而不是 PASS；C18/C40 从 `PERF` 改判 `ENV`。25 条测试 + 4 次缺陷注入）、
-`eval-contract-capability-vs-gate`（能力报告三个断言分离：「两个口径都打印」/「`pass^k ≤ pass@k`」/「subset 运行」；「未测」定为独立状态并分 `partial`（部分轮降级，`pass@k` 计入 / `pass^k` 剔除）与 `full`（全轮降级，两者都剔除），JSON 拆 `untested_partial` / `untested_full` 两字段。`pass^3` 37/41 → **34/38**——比原来低，但它是诚实的）
+`eval-contract-capability-vs-gate`（能力报告三个断言分离：「两个口径都打印」/「`pass^k ≤ pass@k`」/「subset 运行」；「未测」定为独立状态并分 `partial`（部分轮降级，`pass@k` 计入 / `pass^k` 剔除）与 `full`（全轮降级，两者都剔除），JSON 拆 `untested_partial` / `untested_full` 两字段。`pass^3` 37/41 → **34/38**——比原来低，但它是诚实的）、
+`capability-report-tests`（能力报告三个核心断言补测试：9 条 `tests/test_capability_report.py`，**每条附反证**（删 print / caret 分子改多数投票 / 不剔除未测 / subset 走 `_evaluate_gate` → 各自变红）；`spec_verifiers.yaml` 改 `pytest_collects` + `node_ids` 逐条点名 6 个节点；三态 48/25/5 → **49/24/5**、单测 387 → 396；同时以 `MODIFIED` 修基线正文两处过期陈述（分母不同 / 「pass^k 当前值（0）」去掉写死数字））
 
-> **交叉校验**：16 + 4 + 4 + 54 = **78**，与 §二 标题的「78 个归档变更」
-> 及 `openspec/changes/archive/` 的实际目录数一致（2026-12-29 实查 = 78）。
-> ⚠️ 阶段四标题原写 50，实际正文列了 51 条（标题与正文差了 1，长期未被发现）；本次补 3 条新变更后统一为 54。
+> **交叉校验**：16 + 4 + 4 + 55 = **79**，与 §二 标题的「79 个归档变更」
+> 及 `openspec/changes/archive/` 的实际目录数一致（2026-12-30 实查 = 79）。
+> ⚠️ 阶段四标题原写 50，实际正文列了 51 条（标题与正文差了 1，长期未被发现）；补齐新变更后统一为 55。
 
 ---
 

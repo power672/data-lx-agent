@@ -378,10 +378,12 @@ SDK 在 `None` 时重试 2 次（共 3 次尝试），使实际超时变成 `3 �
 每份评测报告 SHALL 同时给出两个通过口径，**两者 MUST 都报，MUST NOT 只报其中一个**。
 
 `pass@k` 度量**能力**（会不会做），`pass^k` 度量**可靠性**（稳不稳定）。
-两者分母相同（非 `known_fail` 用例数），`pass^k ≤ pass@k` 恒成立。
+两者的**分母不同**：`pass@k` 的分母 = 非 `known_fail` 用例数 − full 未测；
+`pass^k` 的分母 = 非 `known_fail` 用例数 − partial − full。
+「pass^k ≤ pass@k」只在**分子**上恒成立；**比率不一定**（分母不同）。
 定义见「两个口径的定义」Scenario。
 
-**`pass^k` 的当前值（0）MUST 出现在每一份报告里。** 它现在不阻断任何东西，
+**`pass^k` 的当前值 MUST 出现在每一份报告里，不论它是 0 或非 0。** 它现在不阻断任何东西，
 但它必须可见——否则「契约不可达」这件事会再次从视野里消失。
 把它藏起来就是 2026-12-24 到 12-29 之间发生的事。
 
@@ -392,8 +394,9 @@ SDK 在 `None` 时重试 2 次（共 3 次尝试），使实际超时变成 `3 �
 - **GIVEN** N 轮评测的逐条 `round_marks`
 - **THEN** `pass@k` = 多数投票判 PASS（N 轮中 ≥ `ceil(N/2)` 轮通过）的用例数
 - **AND** `pass^k` = N 轮**每轮**都通过的用例数
-- **AND** 两者的分母都是非 `known_fail` 用例数，不是 `len(cases)`
-  （42 条里 1 条 `known_fail`，分母是 41，不是 42）
+- **AND** 分母不是 `len(cases)`（42 条里 1 条 `known_fail`）：
+  `pass@k` 的分母 = 非 `known_fail` 用例数 − full 未测；
+  `pass^k` 的分母 = 非 `known_fail` 用例数 − partial − full
 
 #### Scenario: 两个口径都打印
 
@@ -404,7 +407,9 @@ SDK 在 `None` 时重试 2 次（共 3 次尝试），使实际超时变成 `3 �
 #### Scenario: pass^k 不大于 pass@k
 
 - **WHEN** 报告同时给出两个口径
-- **THEN** `pass^k ≤ pass@k`；若出现 `pass^k > pass@k` 说明统计有误，该报告无效
+- **THEN** `pass^k` 的**分子** ≤ `pass@k` 的**分子**；若分子倒挂说明统计有误
+- **AND** 比率可以倒挂（分母不同：41 与 38 时 pass^k 的比率可高于 pass@k）——
+  所以该不等式只约束分子，不约束比率
 
 #### Scenario: subset 运行不报口径
 

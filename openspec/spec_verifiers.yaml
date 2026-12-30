@@ -475,26 +475,39 @@ mappings:
     owner: 评测与质量负责人
 
   "eval-contract#能力报告":
-    check: no_machine_check
-    reason: >-
-      有部分测试，但**不足以充当映射**，故按 no_machine_check 记并挂待升级项。
-      已有的（`test_llm_node_timeouts.py` 里 5 条）只覆盖「降级/未测怎样影响
-      两个口径的分母」这一个角：`test_report_counts_degraded_cases_in_third_bucket`、
-      `test_pass_caret_excludes_case_with_any_degraded_round`、
-      `test_all_degraded_case_not_in_pass_at_k_either`、
-      `test_untested_split_into_partial_and_full`、
-      `test_partial_not_counted_as_pass_in_caret`。
-      而本 Requirement 正文的三个核心断言**都没有测试守**：
-      ① 「两个口径都打印，MUST NOT 只报其中一个」——没有一条断言报告里同时
-         出现 `pass@k` 与 `pass^k` 两行；删掉其中一行，现有测试全绿。
-      ② 「`pass^k ≤ pass@k` 恒成立，若 pass^k > pass@k 则报告无效」——零测试。
-         这是最该机械化的不变式（纯数值关系，不依赖任何实现细节）。
-      ③ 「subset 运行不报门禁结论、标签须标明是子集」——零测试。
-      另有一处**基线正文与实现已不一致**：正文写「两者分母相同
-      （非 known_fail 用例数）」，但 2026-12-29 起两口径对「未测」处理不同，
-      分母已分别是 40 与 38（pass^k 剔除 partial/full）。
-      这属于基线需要 MODIFIED 的欠账，不是本映射能表达的。
-      硬套现有 5 条会让「能力报告」看起来有机器守护，实际最关键的三条无人守。
+    check: pytest_collects
+    path: data-lx-agent/tests/test_capability_report.py
+    node_ids:
+      - test_both_pass_at_k_and_pass_caret_k_are_printed
+      - test_pass_caret_zero_is_still_printed
+      - test_pass_caret_k_never_exceeds_pass_at_k
+      - test_subset_run_skips_gate_and_reports_no_conclusion
+      - test_limit_also_skips_gate
+      - test_full_run_does_report_gate_conclusion
+    note: >-
+      三个核心断言各有测试，**都附反证**（2026-12-30 `capability-report-tests`）：
+      ① 两个口径都打印 → `test_both_pass_at_k_and_pass_caret_k_are_printed`
+         + `test_pass_caret_zero_is_still_printed`（0 也必须打印，不得省略）。
+         反证：删掉 `print(f'[REPORT] pass^{runs} ...')` 那一行 → 6 条红。
+      ② `pass^k ≤ pass@k` → `test_pass_caret_k_never_exceeds_pass_at_k`
+         （parametrize 4 组：单轮全过 / 2-of-3 / 0 通过 / 含 partial+full），
+         同时断言不等式**与**四个数本身（只断不等式会被全 0 满足，成永远绿）。
+         反证：caret 分子改按多数投票 → `two_of_three` 组红（1 变 2）；
+         另一注入（不剔除未测）→ `partial_and_full` 组触发不等式断
+         `pass^3=3 > pass@3=2`。
+      ③ subset 不报门禁 → `test_subset_run_skips_gate_and_reports_no_conclusion`
+         （--only）+ `test_limit_also_skips_gate`（--limit）；
+         `test_full_run_does_report_gate_conclusion` 是对照组——没有它，
+         「永远不报门禁」也能让前两条全绿。
+         反证：subset 分支去掉、继续走 `_evaluate_gate` → 2 条红（exit 2 而非 0）。
+      ⚠️ **一处仍未补的正文欠账**：基线正文写「两者分母相同（非 known_fail
+      用例数）」，但 2026-12-29 起两口径对「未测」处理不同（partial 计入
+      pass@k / 剔除 pass^k；full 两者都剔除），分母已分别是 40 与 38。
+      需要一次 `MODIFIED` 改正文——不是本映射能表达的，
+      记在 `roadmap/11` 的「基线正文与实现不一致」条。
+      ⚠️ ② 的「恒成立」只对**分子**成立，不对比率成立：分母不同后，
+      两点分布下比率可倒挂（A 全过 + B 多数投票挂 = caret 1/1 100% vs
+      at_k 1/2 50%），那是分母不同的正常结果。
     owner: 评测与质量负责人
 
   # ═══════════════════ metric-governance（14 条）═══════════════════
