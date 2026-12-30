@@ -98,9 +98,10 @@
     原估 3.5 天里，前端契约 1 天 + 三路召回 1 天 + 其余 0.5 天仍在
     （那 5 条不在本变更范围）。**三态 8 → 5，当时剩 5 条 UNMAPPED：**
     ~~`conversation-storage#存储位置`~~ ✅ 12-30 补 4 条测试登记 MAPPED
-    （`chat-storage-location-tests`，四层判据）/ `#前端契约`、
-    `retrieval-contract#三路召回参数` / `#三路缺一不可` / `#融合规则`
-    （余下 4 条）。
+    （`chat-storage-location-tests`，四层判据）；
+    ~~`retrieval-contract#三路召回参数` / `#三路缺一不可` / `#融合规则`~~ ✅ 12-30
+    补 13 条行为级测试登记 MAPPED（`retrieval-contract-tests`，A/B/C 三组，
+    纯假件，逐条附反证）/ `#前端契约`（余下 1 条）。
     ✅ `semantic-slots#节点契约一致` 已处理，但**不是** MAPPED——判据
     `check_graph_manifest.py` 早就有、实测 PASS，只是不属 `check_evidence`
     任何一种 check 类型（没有「跑脚本断言退出码 0」这种），故记
@@ -494,7 +495,8 @@ C02 是分母位置错，C27 是分母写死——同属「不遵守指标口径
 
 **本阶段的剩余顺序（2026-12-30 重排）：**
 
-1. **补 4 条 UNMAPPED**（1.5 天）——`conversation-storage#前端契约` 1 条 + `retrieval-contract` 3 条
+1. **补 1 条 UNMAPPED**（1 天）——`conversation-storage#前端契约`（`retrieval-contract` 3 条已由
+   `retrieval-contract-tests` 12-30 补掉）
 2. **E4**（2 天）——补用例的过程会告诉你它还缺不缺
 3. ~~`eval-contract#能力报告` 的三个断言补测试~~ ✅ 已完成（`capability-report-tests`，
    2026-12-30）：`tests/test_capability_report.py` 9 条，三条断言各附反证；
@@ -504,6 +506,12 @@ C02 是分母位置错，C27 是分母写死——同属「不遵守指标口径
    2026-12-30）：`tests/test_chat_storage_location.py` 4 条（ORM / 配置 / 接线 / 真库负向，
    各附反证）；映射 `pytest_collects` + 4 个 `node_ids`；三态 49/24/5 → **50/24/4**，
    单测 396 → 400
+5. ~~`retrieval-contract` 三条补测试~~ ✅ 已完成（`retrieval-contract-tests`，
+   2026-12-30）：`tests/test_retrieval_contract.py` 13 个 `def test_`（collect 15 条）——
+   A 融合规则 5 / B 三路缺一不可 5（含 3 路 parametrize）/ C 三路召回参数 3，
+   纯假件不连 Qdrant/ES，逐条附反证；映射三条均 `pytest_collects` + `node_ids`；
+   `L0_MAP` 的「eval C04 + 停 ES 人工验证」改指 `test_retrieval_contract(13)`；
+   三态 50/24/4 → **53/24/1**，单测 400 → 415
 
 **理由**：E5 半天且回答一个完全未知的问题；不知道全绿率就补用例，
 等于在不知道体温的情况下吃药。
@@ -560,7 +568,7 @@ C02 是分母位置错，C27 是分母写死——同属「不遵守指标口径
 | 类别 | 项数 | 备注 |
 |---|---|---|
 | S（阶段一 · 补机制） | 6 | S1-S6，其中 S4 不启动 |
-| T（阶段二 · 补欠账） | 3 | T1-T3（**T1 只完成 8 条里的 3 条**，当时剩 5 条 UNMAPPED；12-30 已补掉 `#存储位置`，余下 4 条，见 T1 正文） |
+| T（阶段二 · 补欠账） | 3 | T1-T3（**T1 只完成 8 条里的 3 条**，当时剩 5 条 UNMAPPED；12-30 已补掉 `#存储位置` 与 `retrieval-contract` 三条，余下 1 条 `#前端契约`，见 T1 正文） |
 | E（阶段二点五 · 评测与口径） | 9 | E1-E5（**E3 摸底否决，记为 `[-]`**；实际执行为 E3'：口径到达模型；E3''：删 prompt 里会漂的数字；E3'''：表保护，含 2 条集成点守卫；**E4'：`pytest_collects` 节点级断言**；**E5：全量基线 + 三处口径修正**，产出 `eval-contract#能力报告`） |
 | 合计 | 18 | `[x]` 15 · `[-]` 1 · `[~]` 0 · `[ ]` 2 |
 

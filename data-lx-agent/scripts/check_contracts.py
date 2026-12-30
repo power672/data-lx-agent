@@ -99,7 +99,7 @@ L0_MAP = {
     "query-api#鉴权契约": "单测 test_auth(7) + 越权用例 C14/C15/C16",
     "conversation-storage#归属契约": "单测 test_owner_scope(14) + test_route_auth(3) + 404 语义实测",
     "org-scope-auth#行级": "42 条护栏 + 越权 C14/C16 + 注入后 EXPLAIN",
-    "retrieval-contract#三路缺一不可": "eval C04 + 停 ES 人工验证（L2）",
+    "retrieval-contract#三路缺一不可": "单测 test_retrieval_contract(13)（节点级+图级降级） + eval C04",
     "metric-governance#唯一来源": "check_meta_yaml（停用指标不入向量库）",
     "metric-governance#口径变更流程": "版本递增 + 变更评审（L2）",
     "metric-governance#口径正确性的证明": "eval 口径类用例复算 + 三轮对照",

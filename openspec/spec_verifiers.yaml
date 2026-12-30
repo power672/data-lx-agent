@@ -769,16 +769,126 @@ mappings:
     owner: 指标治理负责人
 
   # ═══════════════════ retrieval-contract（5 条）═══════════════════
+  # 本基线 5 条此前 3 条 UNMAPPED（其余 2 条为 no_machine_check）。
   #
-  # ⚠️ 「三路召回参数」「三路缺一不可」「融合规则」**本次刻意不补**，留 UNMAPPED：
+  # 「三路召回参数」「三路缺一不可」「融合规则」曾**刻意不补**，留 UNMAPPED，
+  # 理由是三条都属 B 档（需先写测试）。旧反对意见逐字如下：
   #    · 三路召回参数：一个 file_contains 只能锁三个值里的一个（0.6/5、0.6/20、
   #      0.6/5），且基线要求的是「参数漂移时可追溯」——那是流程，
   #      查一个字面既不覆盖参数是否真被用上，也不覆盖漂移。
   #    · 三路缺一不可：`召回失败，已跳过` 是纯字面，证明的是「写了这句日志」，
   #      需求要的是「一路挂掉时另两路照常返回」，没有任何测试做过这种注入。
   #    · 融合规则：三路结果互不覆盖需要一个能同时喂三路的集成测试，现在没有。
-  #    三条都属 B 档（需先写测试），见 roadmap/11 待升级项「需求映射 B 档 8 条」。
-  #    这正是三态化要守住的线：**有字面可查** ≠ **有需求可证**。
+  #
+  # ✅ **2026-12-30 已由 `retrieval-contract-tests` 改为行为级测试**：
+  #    `tests/test_retrieval_contract.py` 13 个测试函数（collect 15 条，含
+  #    parametrize 1 条），三组 A 融合规则 5 / B 三路缺一不可 5 / C 三路召回参数 3，
+  #    全部纯假件不连 Qdrant / ES / 真实 embedding；逐条附反证（注入缺陷后变红）。
+  #    · 融合规则：A 组按 column id / metric name / (column_id, value) 去重、
+  #      保留先到者、examples 不重复追加、三路结果落三个独立字段互不覆盖。
+  #    · 三路缺一不可：B 组三个节点各自让 `search` 抛 RuntimeError → 不抛、
+  #      返回空 list、writer 收到 stage「…召回失败，已跳过」、**且真的记了
+  #      warning 日志（日志与 stage 分开断言）**；另两路照常返回；图级跑
+  #      `graph.astream` 到末 stage「执行SQL并返回结果」。
+  #      只断言「降级可见 + 另两路照常 + 整轮跑完」，不断言「缺一路就拒绝」。
+  #    · 三路召回参数：C 组从 spec.md 表格解析（不硬编码）后比
+  #      `inspect.signature(repo.search)` 默认值、AST 断言三个调用点不传 kwargs（吃默认）、
+  #      多关键词并集上限 == 关键词数 × limit。**partial**：Test 只覆盖
+  #      「当前值一致 + 默认值被用上 + 并集上限」；「改动须走变更规则 /
+  #      附三轮评测结果」是 Inspection，不在机械判据内。
+  #    这正是三态化要守住的那条线：**有字面可查** ≠ **有需求可证**。
+  #    现在这三条有需求可证了——但判据仍是「有人写过为它断言的测试」
+  #    （pytest_collects 不执行测试），真正的行为验证在 pytest 里。
+
+  "retrieval-contract#三路召回参数（当前值） [L1]":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_retrieval_contract.py
+    node_ids:
+      - test_search_defaults_match_spec_table
+      - test_recall_nodes_do_not_override_search_defaults
+      - test_multi_keyword_union_has_no_upper_bound_except_keywords_times_limit
+    note: >-
+      partial（2026-12-30 `retrieval-contract-tests`）——机械判据只覆盖「当前值」那一半：
+      ① `test_search_defaults_match_spec_table`：从 spec.md 表格**解析**三行
+         （字段向量 0.6/5、指标向量 0.6/20、维度取值 0.6/5，不硬编码数字），
+         逐行比对 `inspect.signature(repo.search)` 的默认值，并核对表格「定义位置」
+         列确实指向该 `xxx_repository.search`；解析不出 3 行即红。
+         反证：把 `ColumnQdrantRepository.search` 的 limit 5 → 10 → 红
+         （`AssertionError: 字段向量：spec limit 5 与 ... limit 默认值 10 不一致`）。
+      ② `test_recall_nodes_do_not_override_search_defaults`：AST 每个 recall 节点文件
+         恰好 1 处 `.search(...)` 调用、只传 1 个位置参数、**无关键字参数**（即吃默认，
+         不在调用点另写数字）。反证：给 `recall_column` 的调用加 `limit=10` → 红
+         （`实际关键字参数：['limit']`）。
+      ③ `test_multi_keyword_union_has_no_upper_bound_except_keywords_times_limit`：
+         2 个关键词各返回 limit 条互不重复列 → 并集条数 == 2 × limit 且无重复
+         （对应 spec「多关键词并集、按 id 去重、上限 = 关键词数 × limit」）。
+      ⚠️ **不在判据内**：spec 的 Scenario「参数漂移可追溯」后半句「改动须走变更规则 /
+         附三轮评测结果」是 **Inspection**（提交纪律，无代码路径可触发），
+         本映射**不**声称覆盖它；那半见 `retrieval-contract#变更规则 [L0]`
+         （no_machine_check）与 eval-contract#门禁。故本条为 partial。
+    owner: 召回链路负责人
+
+  "retrieval-contract#三路缺一不可 [L0]":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_retrieval_contract.py
+    node_ids:
+      - test_recall_column_failure_is_not_silent
+      - test_recall_metric_failure_is_not_silent
+      - test_recall_value_failure_is_not_silent
+      - test_single_route_failure_leaves_other_two_intact
+      - test_graph_reaches_end_when_es_unavailable
+    note: >-
+      行为级测试（2026-12-30 `retrieval-contract-tests`，替代旧 L0_MAP 里
+      「eval C04 + 停 ES 人工验证」的空心证据——C04 是正常问句、不覆盖单路失败）。
+      ⚠️ **本条测的是「降级不静默」**：spec 第一句「缺任意一路都不构成完整召回」
+      只是措辞，没有可判定的 outcome；实现是 graceful degradation
+      （见 spec「异常隔离约定（2026-12-10 落地）」），本组**不断言「缺一路就拒绝」**。
+      三条节点级测试各让该路 `search` 抛 RuntimeError，**四点分开断言**：
+      不抛异常 / 返回 `{"retrieved_*": []}` / writer 收到
+      stage「…召回失败，已跳过」/ **loguru 真的记了 WARNING 记录**
+      （`logger.add(...)` 捕获 + `remove`，与 stage 断言分离——只断其一，
+      删另一边不会红）。反证：删 try/except → 红（RuntimeError 冒出来）；
+      删 `writer(...)` → stage 断言红。
+      `test_single_route_failure_leaves_other_two_intact`（parametrize 3 路）：
+      一路炸、另两路 `_FixedSearchRepo` 照常返回非空，且 warning 记录恰 1 条。
+      `test_graph_reaches_end_when_es_unavailable`（图级）：把
+      `value_es_repository` 换成抛异常版跑 `graph.astream`，stage 序列仍含
+      另两路 stage + 失败那条 + 末 stage「执行SQL并返回结果」（整轮不失败）。
+      反证：`recall_value.py` 的 `except` 改成 `raise` → 红
+      （`RuntimeError: 模拟 ES 停机`）。
+    owner: 召回链路负责人
+
+  "retrieval-contract#融合规则 [L1]":
+    check: pytest_collects
+    path: data-lx-agent/tests/test_retrieval_contract.py
+    node_ids:
+      - test_field_dedup_keeps_first_arrival
+      - test_field_examples_union_without_duplicates
+      - test_metric_dedup_by_name
+      - test_value_dedup_by_column_and_value
+      - test_three_way_results_never_overwrite_each_other
+    note: >-
+      行为级测试（2026-12-30 `retrieval-contract-tests`），5 条对应 spec「融合规则」
+      的四个 bullet + Scenario「三路结果互不覆盖」：
+      ① 字段按 column id 去重、保留先到者（同 keyword 内与跨 keyword 两种路径；
+         保留先到者用「先到者/后到者」不同 description 断言）。
+         反证：改成后到覆盖 → 红；去掉 `if not in` → 红。
+      ② 同字段 examples 并集不重复追加（列已有「华东」，取值侧再来华东/华南/华南
+         → `examples == ['华东','华南']`、华南只出现 1 次）。
+         反证：examples 无条件 append → 红。
+      ③ 指标按 metric name 去重（实现按 `payload["id"]`，而 `id == name` 是建库约定
+         `meta_knowledge_service.py:278,341`；用例用 id == name 的 payload 使两者等价），
+         保留先到者，跨 keyword 亦去重。
+      ④ 取值按 (column_id, value) 去重（实现按 `payload["id"] = f"{column_id}.{value}"`，
+         建库约定 `meta_knowledge_service.py:253`）：同 id 两次 → 1 条且保留先到者
+         （用 table_name 不同抓「后到覆盖」），同列不同 value → 2 条。
+      ⑤ 三路结果落 `retrieved_columns / retrieved_metrics / retrieved_values`
+         三个独立字段互不覆盖；`merge_retrieved_info` 只回
+         `table_infos / metric_infos`、**不回写** `retrieved_*`。
+      ⚠️ 覆盖边界：全部为纯假件（假仓储 / 假 writer / 假 meta），不连 Qdrant/ES；
+      「去重键」按实现的 id 约定断言，等价于 spec 的 id / name / (column_id, value)，
+      但**不验证建库侧真的按该约定写 id**（那是 ingestion 的职责）。
+    owner: 召回链路负责人
 
   "retrieval-contract#变更规则 [L0]":
     check: no_machine_check
