@@ -1,6 +1,6 @@
 # 12 · OpenSpec 对齐评估与结论
 
-> 评估日期 2026-12-10。记录一次「向官方规范对齐」的过程、实测证据与最终决策。
+> 评估日期 2026-12-10。记录一次「向官方规范对齐」的过程、实测证据与最终决策。（历史快照：2026-12-10 · 当前状态看 11，路线看 03）
 > 本文是决策留痕：做了什么、没做什么、为什么不做，均附复现方式。
 
 ## 1. 起因
@@ -95,7 +95,7 @@ git diff --diff-filter=M --stat openspec/specs  # 空
 
 ### 遗留 warning（明确接受）
 
-`openspec validate --specs` 常驻 2 条 WARNING：
+`openspec validate --specs` 常驻 2 条 WARNING（**当时**）：
 
 - `eval-contract` requirements[0]（用例集）：13 行用例表计入需求正文，>500 字符
 - `sse-protocol` requirements[1]（核心字段）：四字段表同理
