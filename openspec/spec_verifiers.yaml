@@ -914,7 +914,10 @@ mappings:
   #   改 `no_machine_check`——它**不是欠账**，判据早就有
   #   （`app/scripts/check_graph_manifest.py`，实测 PASS：manifest 18 /
   #   add_node 18 / 缺失 [] / 多余 []，退出码 0），只是那个判据**表达不了**。
-  #   现状：2 条 MAPPED + 1 条 no_machine_check，本基线 UNMAPPED 归零。
+  #   2026-12-30 变更 `script-exit-zero-check`：check_evidence 新增
+  #   `script_exit_zero` 类型（跑命令断言退出码），「节点契约一致」由
+  #   no_machine_check 改成 `script_exit_zero` → **MAPPED**。
+  #   现状：**3 条 MAPPED**，本基线 UNMAPPED 归零、无 no_machine_check。
   #
   # 「组织范围解析」「相对时间解析」原为 B 档真欠账。补测时同时发现两处
   # 文档层面的问题，已在本变更内一并修掉（见 proposal 的「为什么要改 spec」）：
@@ -926,27 +929,24 @@ mappings:
   #      已改 `roadmap/11` / 本文件 / `TEMP-work-plan.md`；`archive/` 未动。
 
   "semantic-slots#节点契约一致":
-    check: no_machine_check
-    reason: >-
-      **判据存在，但不在本工具的 check 类型里**——`app/scripts/check_graph_manifest.py`
-      读 `graph-manifest.yaml` 的节点名集合与 `graph.py` 里 `add_node("<name>")` 的
-      实参集合比对，数量或名称不一致即退出码 1。2026-12-29 实测输出
-      「manifest 18 / add_node 18 / 缺失: [] / 多余: []」，退出码 0。
-      无法登记为 MAPPED 的实测理由（四种类型逐一排除）：
-      ① `pytest_collects` —— 该脚本**没有测试**（`grep -rn graph_manifest tests/` 零命中），
-      pytest 收集不到任何用例，登记它会立刻 BROKEN；
-      ② `file_contains` —— 只能断言某个字符串在某个文件里，**无法表达集合相等**。
-      把 `"add_node("` 当 needle 是典型的假绿灯：删掉 `graph.py` 里一个 `add_node`
-      它照样绿，真正要守的「18 == 18 且名称逐一对上」一点没验；
-      ③ `sql` —— 本需求与数据库无关；
-      ④ 不是「干脆不验」——它验得比 `file_contains` 强得多，只是强在
-      **一次运行的计算结果**里，而不是任何静态文件里。
-      故登记为显式无验证，并记一条待升级项（`check: script_exit_zero`）。
-      ⚠️ 第三个理由：**这个脚本目前没有任何自动化调用方**——全仓
-      `grep -rn check_graph_manifest` 只命中它自己和 `graph-manifest.yaml:3` 的注释，
-      没有 CI（本仓无 `.github/`）、不在 `check_contracts.py`、不在 pytest。
-      所以「判据成立」依赖有人记得手动跑，这正是 `no_machine_check`
-      要求写 reason 的意义：让「判据没跑」这件事在映射表里看得见。
+    check: script_exit_zero
+    cmd: [uv, run, python, app/scripts/check_graph_manifest.py]
+    cwd: data-lx-agent
+    note: >-
+      判据 = `app/scripts/check_graph_manifest.py` 跑完退出码 0。它读
+      `graph-manifest.yaml` 的节点名集合与 `graph.py` 里 `add_node("<name>")` 的
+      实参集合比对，数量或名称不一致即退出码 1。
+      2026-12-29 实测输出「manifest 18 / add_node 18 / 缺失: [] / 多余: []」，
+      退出码 0（约 0.29s）；2026-12-30 用本 check 类型复测同样 exit 0。
+      ⚠️ 为什么以前是 no_machine_check：2026-12-29 时 CHECK_TYPES 只有 6 种
+      （sql / file_exists / file_contains / pytest_collects / manual /
+      no_machine_check），没有一种能表达「跑脚本看退出码」——`pytest_collects`
+      只 `--collect-only` **不执行**，`file_contains` 表达不了集合相等。
+      2026-12-30 `script-exit-zero-check` 加上 `script_exit_zero` 后，
+      这条由 no_machine_check 抬成 MAPPED（口径失真修掉）。
+      ⚠️ 它不是「随时都在跑」：只在 `check_evidence.py --specs`（以及探针⑦
+      `probe_evidence` 调它）时执行一次，约 0.3s。本仓无 CI，所以它是
+      「跑 `--specs` 时就会跑」，而不是「每次提交都跑」。
       ⚠️ 别把探针⑥ 当成它：探针⑥ 用 `_count_add_node` 数 `add_node(` 的出现次数，
       只拿去比对文档里的「18 个节点」数字，**不读 `graph-manifest.yaml`**，
       也不做集合比对。两者口径不同，不能互相替代。

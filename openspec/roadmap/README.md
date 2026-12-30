@@ -63,7 +63,7 @@
 
 ---
 
-## 二、迭代时间线（81 个归档变更）
+## 二、迭代时间线（82 个归档变更）
 
 ### 阶段一：2026-12-05 · 初建期（16 个）
 
@@ -95,7 +95,7 @@
 `baseline-consistency`（eval 退出码、recall 异常隔离、5 条探针）、
 `openspec-compliance`（9 份基线改写为 Requirement/Scenario，`archive` 可用）
 
-### 阶段四：2026-12-11 ~ 12-30 · 工具治理与权限加固（57 个）
+### 阶段四：2026-12-11 ~ 12-30 · 工具治理与权限加固（58 个）
 
 把"靠人"的地方变成"靠机器"：
 
@@ -155,11 +155,12 @@
 `eval-contract-capability-vs-gate`（能力报告三个断言分离：「两个口径都打印」/「`pass^k ≤ pass@k`」/「subset 运行」；「未测」定为独立状态并分 `partial`（部分轮降级，`pass@k` 计入 / `pass^k` 剔除）与 `full`（全轮降级，两者都剔除），JSON 拆 `untested_partial` / `untested_full` 两字段。`pass^3` 37/41 → **34/38**——比原来低，但它是诚实的）、
 `capability-report-tests`（能力报告三个核心断言补测试：9 条 `tests/test_capability_report.py`，**每条附反证**（删 print / caret 分子改多数投票 / 不剔除未测 / subset 走 `_evaluate_gate` → 各自变红）；`spec_verifiers.yaml` 改 `pytest_collects` + `node_ids` 逐条点名 6 个节点；三态 48/25/5 → **49/24/5**、单测 387 → 396；同时以 `MODIFIED` 修基线正文两处过期陈述（分母不同 / 「pass^k 当前值（0）」去掉写死数字））、
 `chat-storage-location-tests`（`conversation-storage#存储位置` 补 4 条测试 `tests/test_chat_storage_location.py`：ORM / 配置 / 接线 / 真库负向，**每条附反证**；`spec_verifiers.yaml` 改 `pytest_collects` + 4 个 `node_ids` 并诚实写清覆盖边界（不证明运行期绝无对 meta/dw 的会话写，那要 audit spy 未做）；三态 49/24/5 → **50/24/4**、单测 396 → 400）、
-`retrieval-contract-tests`（`retrieval-contract` 3 条需求 UNMAPPED → MAPPED：融合规则 5 条 + 三路缺一不可 5 条（3 路 parametrize，collect 7 条）+ 三路召回参数 3 条，共 13 个 `def test_`（collect 15 条），纯假件不连 Qdrant/ES，**每条附反证**；`spec_verifiers.yaml` 三条改 `pytest_collects` + `node_ids` 逐条点名，note 写清边界（三路缺一不可只测「降级不静默」；三路召回参数为 partial——「改动须走变更规则 / 三轮评测」= Inspection 不在判据内）；`L0_MAP` 的「三路缺一不可」改指 `test_retrieval_contract(13)`；零 delta；三态 50/24/4 → **53/24/1**、单测 400 → 415）
+`retrieval-contract-tests`（`retrieval-contract` 3 条需求 UNMAPPED → MAPPED：融合规则 5 条 + 三路缺一不可 5 条（3 路 parametrize，collect 7 条）+ 三路召回参数 3 条，共 13 个 `def test_`（collect 15 条），纯假件不连 Qdrant/ES，**每条附反证**；`spec_verifiers.yaml` 三条改 `pytest_collects` + `node_ids` 逐条点名，note 写清边界（三路缺一不可只测「降级不静默」；三路召回参数为 partial——「改动须走变更规则 / 三轮评测」= Inspection 不在判据内）；`L0_MAP` 的「三路缺一不可」改指 `test_retrieval_contract(13)`；零 delta；三态 50/24/4 → **53/24/1**、单测 400 → 415）、
+`script-exit-zero-check`（`check_evidence` 新增 check 类型 `script_exit_zero`：跑命令断言退出码 0（`cmd` 必填非空 `list[str]`、`cwd` 可选、`timeout_s` 默认 120、不走 shell；exit 0 → PASS，exit≠0/超时/找不到命令/非法配置 → BROKEN 带 exit code + 输出尾部截断）；新增单测 `tests/test_check_evidence_script_exit_zero.py` 15 条；`semantic-slots#节点契约一致` 由 `no_machine_check` 改 `script_exit_zero`（`cmd: [uv, run, python, app/scripts/check_graph_manifest.py]`，`cwd: data-lx-agent`，实测 exit 0）；零 delta；三态 53/24/1 → **54/23/1**、单测 415 → 430）
 
-> **交叉校验**：16 + 4 + 4 + 57 = **81**，与 §二 标题的「81 个归档变更」
-> 及 `openspec/changes/archive/` 的实际目录数一致（2026-12-30 实查 = 81）。
-> ⚠️ 阶段四标题原写 50，实际正文列了 51 条（标题与正文差了 1，长期未被发现）；补齐新变更后统一为 57。
+> **交叉校验**：16 + 4 + 4 + 58 = **82**，与 §二 标题的「82 个归档变更」
+> 及 `openspec/changes/archive/` 的实际目录数一致（2026-12-30 实查 = 82）。
+> ⚠️ 阶段四标题原写 50，实际正文列了 51 条（标题与正文差了 1，长期未被发现）；补齐新变更后统一为 58。
 
 ---
 

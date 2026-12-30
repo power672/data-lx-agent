@@ -64,9 +64,20 @@ CHECK_TYPES = {
     "file_exists",
     "file_contains",
     "pytest_collects",
+    "script_exit_zero",
     "manual",
     "no_machine_check",
 }
+
+# `script_exit_zero` 的默认超时（秒）。给足余量：`uv run` 首次拉起环境、
+# `npm run test` 起 vitest 都要几秒到十几秒，60s 在慢机器上容易出现假超时。
+# 该值只是兜底，条目里可用 `timeout_s` 覆盖。
+DEFAULT_SCRIPT_TIMEOUT_S = 120
+
+# BROKEN 消息里附带的输出尾部长度上限（字符）。
+# 截断是必须的：一个失败的测试/脚本可能吐出几百行，整段拼进 `--specs`
+# 输出会把其他条目的 BROKEN 行淹掉，反而更难排查。
+SCRIPT_OUTPUT_TAIL_MAX = 400
 
 # `no_machine_check` 的两个必填字段，以及 reason 的最小长度。
 # 为什么要有长度下限：写成 `reason: 无` / `reason: 做不了` 同样能过，
@@ -355,6 +366,118 @@ def eval_pytest_collects(check: dict) -> tuple[bool, str]:
 
 
 
+def eval_script_exit_zero(check: dict) -> tuple[bool, str]:
+    """跑一条外部命令，断言退出码为 0。
+
+    字段：
+      cmd        必填，非空 list[str]（⚠️ 不是 shell 字符串，见下）
+      cwd        可选，工作目录，相对仓库根（REPO）
+      timeout_s  可选，超时秒数（正整数），默认 DEFAULT_SCRIPT_TIMEOUT_S
+      note/owner 可选，说明性字段（照旧，不参与求值）
+
+    为什么必须有这个类型（2026-12-30）：
+    `CHECK_TYPES` 原有 6 种（sql / file_exists / file_contains / pytest_collects
+    / manual / no_machine_check）都不表达「有个脚本，判据就是它 exit 0」。
+      · `pytest_collects` 只 `--collect-only`，**不执行**测试——把
+        `check_graph_manifest.py` 或 vitest 塞进去，收集成功但根本没跑；
+      · `file_exists` / `file_contains` 只能看字面，不能表达「跑起来成立」；
+      · `no_machine_check` 是「有判据但类型不支持」的临时归宿——口径失真：
+        判据明明存在且能跑，却被记成「无机械验证」。
+
+    为什么 cmd 一定要 list[str]、不用 shell=True：
+      · 不做字符串拼接，就没有引号/转义/注入问题（路径里的空格、中文原样得到）；
+      · Windows 与 POSIX 下同一份配置都能跑（shell 语义两边不一样）；
+      · 找不到命令时报的是「找不到命令: xxx」这种具体信息，而不是
+        shell 返回的一段 127/不是内部或外部命令 的平台差异输出。
+
+    ⚠️ 判据在 subprocess 里的调用约定（见 eval_pytest_collects 的判据 15）：
+    Windows 下必须显式 encoding="utf-8" + errors="replace"，且子进程 env 带
+    PYTHONIOENCODING=utf-8——父进程怎么解码 + 子进程怎么编码，两端都要设。
+    """
+    import shutil
+    import subprocess
+
+    cmd = check.get("cmd")
+    # 字符串拒掉：那会被当成「把一个长命令名字」来查，或者在别的实现里变成
+    # shell 字符串。这里明确要求 list[str]，写法歧义在配置层就拦住。
+    if (
+        not isinstance(cmd, list)
+        or not cmd
+        or not all(isinstance(x, str) and x != "" for x in cmd)
+    ):
+        return False, (
+            "script_exit_zero 的 cmd 应为非空 list[str]（不是 shell 字符串），"
+            f"实际是 {type(cmd).__name__}: {cmd!r}"
+        )
+
+    cwd_raw = check.get("cwd")
+    if cwd_raw is None:
+        cwd = ROOT
+    else:
+        if not isinstance(cwd_raw, str) or not cwd_raw.strip():
+            return False, f"cwd 应为非空字符串，实际是 {cwd_raw!r}"
+        cwd = _resolve(cwd_raw)
+        if not cwd.is_dir():
+            return False, f"cwd 不存在: {cwd_raw}"
+
+    timeout_s = check.get("timeout_s", DEFAULT_SCRIPT_TIMEOUT_S)
+    if isinstance(timeout_s, bool) or not isinstance(timeout_s, int) or timeout_s <= 0:
+        return False, f"timeout_s 应为正整数，实际是 {timeout_s!r}"
+
+    # 命令可解析性：绝对/相对路径的文件，或 PATH 上的可执行名。
+    # 不做这一步时，Windows 上 subprocess 抛 FileNotFoundError 会被下面的
+    # OSError 兜底成一句笼统的「启动失败」，分不清是「名字写错」还是
+    # 「环境里没装 npm / uv」——这两件事的修法完全不同。
+    exe0 = cmd[0]
+    if not (Path(exe0).is_file() or shutil.which(exe0)):
+        return False, f"找不到命令: {exe0}"
+
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            timeout=timeout_s,
+        )
+    except subprocess.TimeoutExpired as exc:
+        out = (exc.stdout or "") + (exc.stderr or "")
+        if isinstance(out, bytes):
+            out = out.decode("utf-8", errors="replace")
+        return False, (
+            f"脚本超时（>{timeout_s}s）: {' '.join(cmd)}"
+            + _output_tail(out)
+        )
+    except OSError as exc:
+        return False, f"脚本启动失败: {type(exc).__name__}: {exc}"
+
+    out = (proc.stdout or "") + (proc.stderr or "")
+    if proc.returncode != 0:
+        return False, (
+            f"脚本退出码 {proc.returncode}: {' '.join(cmd)}" + _output_tail(out)
+        )
+    return True, f"exit 0: {' '.join(cmd)}"
+
+
+def _output_tail(out: str, max_len: int = SCRIPT_OUTPUT_TAIL_MAX) -> str:
+    """把脚本输出压成一行尾部摘要，附在 BROKEN 消息后（截断，空则标注）。
+
+    取的是**末尾**而不是开头：报错信息（栈尾、断言失败行、`exit code`）
+    几乎总在最后几行，开头多半是启动日志。
+    """
+    text = out.strip()
+    if not text:
+        return "（无输出）"
+    tail = " | ".join(line.strip() for line in text.splitlines() if line.strip())
+    if len(tail) > max_len:
+        tail = "…" + tail[-max_len:]
+    return "；输出尾部: " + tail
+
+
 def eval_no_machine_check(check: dict) -> tuple[bool, str]:
     """「明确声明无法机械验证」的检查器。
 
@@ -388,6 +511,7 @@ EVALUATORS = {
     "file_exists": eval_file_exists,
     "file_contains": eval_file_contains,
     "pytest_collects": eval_pytest_collects,
+    "script_exit_zero": eval_script_exit_zero,
     "no_machine_check": eval_no_machine_check,
 }
 
