@@ -55,9 +55,14 @@ def load_dimensions() -> dict:
     返回结构：
         {
           "dimensions": [ {name, dim_table, dim_key, value_column, label_column,
-                           dim_filter, fact_key, redundant, bridge, note}, ... ],
+                           dim_filter, rollup, fact_key, redundant, bridge, note}, ... ],
           "metric_overrides": {指标名: [维度名, ...]},
         }
+
+    rollup（层级维度上卷，如大区/省区）：缺省 None（旧 yaml 不炸）。
+    合法性：from_level / to_level ∈ 1..4 且 from_level > to_level（层级数字越大越细：
+    1 总部 → 4 城市，叶节点在 to_level 的下方）；on 非空；必须同时声明 bridge。
+    与 dim_filter 互斥——同一维度既有「过滤」又有「上卷」含义不唯一。
 
     模块级缓存（lru_cache）：声明在进程生命周期内不会变，每条 SQL 都读文件没必要。
     测试要换内容时调 `load_dimensions.cache_clear()`。
@@ -96,6 +101,39 @@ def load_dimensions() -> dict:
                 f"维度「{name}」的 dim_filter 必须是 列名→取值 的映射"
             )
 
+        rollup_raw = spec.get("rollup")
+        if rollup_raw is not None and not isinstance(rollup_raw, dict):
+            raise DimensionDeclarationError(
+                f"维度「{name}」的 rollup 必须是映射（from_level / to_level / on）"
+            )
+        rollup = None
+        if rollup_raw:
+            if dim_filter:
+                raise DimensionDeclarationError(
+                    f"维度「{name}」的 rollup 与 dim_filter 互斥，只能声明一种"
+                )
+            from_level = rollup_raw.get("from_level")
+            to_level = rollup_raw.get("to_level")
+            # ⚠️ YAML 1.1 把未加引号的键 `on` 解析成布尔 True（PyYAML 的坑），
+            #    这里同时接受字符串 "on" 与键 True，yaml 里也建议写 "on"。
+            on = str(rollup_raw.get("on") or rollup_raw.get(True) or "").strip()
+            for label, val in (("from_level", from_level), ("to_level", to_level)):
+                if isinstance(val, bool) or not isinstance(val, int) or not 1 <= val <= 4:
+                    raise DimensionDeclarationError(
+                        f"维度「{name}」的 rollup.{label} 必须是 1..4 的整数，实际是 {val!r}"
+                    )
+            if from_level <= to_level:
+                raise DimensionDeclarationError(
+                    f"维度「{name}」的 rollup 要求 from_level > to_level（叶节点层级数字更大，祖先更小），实际 {from_level} → {to_level}"
+                )
+            if not on:
+                raise DimensionDeclarationError(f"维度「{name}」的 rollup 缺 on（当前仅支持 path_prefix）")
+            if not bridge:
+                raise DimensionDeclarationError(
+                    f"维度「{name}」的 rollup 必须同时声明 bridge（事实表挂在叶节点上，默认不经 dim_org）"
+                )
+            rollup = {"from_level": from_level, "to_level": to_level, "on": on}
+
         dims.append(
             {
                 "name": name,
@@ -104,6 +142,7 @@ def load_dimensions() -> dict:
                 "value_column": str(spec.get("value_column") or ""),
                 "label_column": str(spec["label_column"]) if spec.get("label_column") else None,
                 "dim_filter": {str(k): v for k, v in dim_filter.items()},
+                "rollup": rollup,
                 # 逐表声明：不在列表里的表 = 该表切不了这个维度
                 "fact_key": {str(k): str(v) for k, v in fact_key.items()},
                 "redundant": {str(k): str(v) for k, v in redundant.items()},
@@ -178,6 +217,14 @@ def _join_hint(dim: dict, table: str | None) -> str:
       2. 有 fact_key 无 bridge → 一跳：fact.<k> = dim_table.dim_key
       3. 有 bridge → 两跳：fact.<fk> = bridge.<fc> AND bridge.<dc> = dim_key
 
+    有 rollup 声明时（层级维度，如大区/省区）走「两跳上卷」：
+      经 bridge 拿到叶节点 c（dim_store.org_id → dim_org 城市节点），
+      再 JOIN 同一张 dim_table 取祖先 anc（anc.level = to_level AND
+      c.path LIKE CONCAT(anc.path, '%')），GROUP BY anc.<value_column>。
+      **不得写成 `WHERE dim_org.level = to_level`** —— 事实表挂在叶节点
+      （dim_store.org_id 全部指向 level=4 城市），过滤恒 0 行。
+      table=None 的通用分支给同样的「两跳上卷」写法（用「事实表.」占位）。
+
     **table 不在 fact_key 也不在 redundant 时，返回「不可切」而不是兜底成
     `table.<dim_key>`。** 这是 2026-12-19 实跑发现的缺陷：一级品类在
     dws_store_day 上被兜底成 `dws_store_day.product_id = dim_product.product_id`，
@@ -187,6 +234,7 @@ def _join_hint(dim: dict, table: str | None) -> str:
     """
     dim_table = dim["dim_table"]
     value = dim_table + "." + dim["value_column"]
+    rollup = dim.get("rollup")
 
     if table is None:
         # 不知道事实表：只给维度侧与主干键，不给具体的左表列
@@ -194,6 +242,17 @@ def _join_hint(dim: dict, table: str | None) -> str:
         path = f"入口键：{fk_hint} → {dim_table}.{dim['dim_key']}"
         if bridge := dim["bridge"]:
             path += f"（经 {bridge['table']}.{bridge['dim_column']} 时用 {bridge['table']}.{bridge['fact_column']} 连接）"
+        if rollup and dim["bridge"]:
+            bridge = dim["bridge"]
+            path += (
+                f"；两跳上卷：事实表.{bridge['fact_column']} = {bridge['table']}.{bridge['fact_column']}"
+                f"；JOIN {dim_table} c ON {bridge['table']}.{bridge['dim_column']} = c.{dim['dim_key']}"
+                f"；JOIN {dim_table} anc ON anc.level = {rollup['to_level']}"
+                f" AND c.path LIKE CONCAT(anc.path, '%')"
+                f"；GROUP BY anc.{dim['value_column']}"
+                f"（⚠️ 不可直接 WHERE {dim_table}.level = {rollup['to_level']}）"
+            )
+            return path
     else:
         # 精确指定事实表：该表能不能切这个维度，是声明里写死的事实
         if table in dim["redundant"]:
@@ -204,6 +263,15 @@ def _join_hint(dim: dict, table: str | None) -> str:
 
         fk = dim["fact_key"][table]
         bridge = dim["bridge"]
+        if rollup and bridge:
+            return (
+                f"两跳上卷：{table}.{fk} = {bridge['table']}.{bridge['fact_column']}"
+                f"；JOIN {dim_table} c ON {bridge['table']}.{bridge['dim_column']} = c.{dim['dim_key']}"
+                f"；JOIN {dim_table} anc ON anc.level = {rollup['to_level']}"
+                f" AND c.path LIKE CONCAT(anc.path, '%')"
+                f"；GROUP BY anc.{dim['value_column']}"
+                f"（⚠️ 不可直接 WHERE {dim_table}.level = {rollup['to_level']}）"
+            )
         if bridge:
             first = f"{table}.{fk} = {bridge['table']}.{bridge['fact_column']}"
             second = f"{bridge['table']}.{bridge['dim_column']} = {dim_table}.{dim['dim_key']}"
@@ -255,6 +323,9 @@ def _referenced_columns(dim: dict) -> list[tuple[str, str, str]]:
         refs.append((dim["dim_table"], dim["label_column"], "label_column"))
     for col in dim["dim_filter"]:
         refs.append((dim["dim_table"], col, "dim_filter"))
+    if dim.get("rollup"):
+        refs.append((dim["dim_table"], "level", "rollup.level"))
+        refs.append((dim["dim_table"], "path", "rollup.path"))
     for table, col in dim["fact_key"].items():
         refs.append((table, col, "fact_key"))
     for table, col in dim["redundant"].items():

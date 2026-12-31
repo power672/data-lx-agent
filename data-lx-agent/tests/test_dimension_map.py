@@ -16,6 +16,8 @@
 全部为纯函数单测，不连库、不读真实数据。
 """
 
+import pytest
+
 from app.agent.dimension_map import (
     DIMENSION_PATH,
     dimension_section,
@@ -39,11 +41,16 @@ def test_load_dimensions_shape():
         assert d["value_column"], f"维度 {d['name']} 缺 value_column"
         assert d["fact_key"], f"维度 {d['name']} 缺 fact_key（至少声明一张能切的表）"
 
-    # 大区/省区同表同列，只靠 dim_filter 的 level 区分——这是二者的唯一差异
+    # 大区/省区同表同列，靠 rollup.to_level（2 大区 / 3 省区）区分——不再用 dim_filter
     by_name = {d["name"]: d for d in dims}
-    assert by_name["大区"]["dim_filter"] == {"level": 2}
-    assert by_name["省区"]["dim_filter"] == {"level": 3}
+    assert by_name["大区"]["rollup"] == {"from_level": 4, "to_level": 2, "on": "path_prefix"}
+    assert by_name["省区"]["rollup"] == {"from_level": 4, "to_level": 3, "on": "path_prefix"}
+    assert by_name["大区"]["dim_filter"] == {}
+    assert by_name["省区"]["dim_filter"] == {}
     assert by_name["大区"]["value_column"] == by_name["省区"]["value_column"]
+    # 其他维度没有 rollup 字段（缺省 None）
+    for name in ("门店", "城市", "一级品类", "渠道类型"):
+        assert by_name[name]["rollup"] is None
 
 
 def test_dimensions_for_returns_all_when_no_override():
@@ -95,13 +102,33 @@ def test_join_hint_reports_unavailable_instead_of_fabricating():
     assert "fact_order.product_id" not in text
 
 
-def test_join_hint_builds_two_hop_for_org():
-    """大区/省区要两跳（经 dim_store.org_id），且必须带 level 过滤。"""
+def test_join_hint_builds_two_hop_rollup_for_org():
+    """大区/省区改 rollup 两跳上卷：path 前缀找祖先，**不得**再出现「先 WHERE level」。"""
     text = dimension_section("GMV", "dws_store_day")
-    assert "两跳：dws_store_day.store_id = dim_store.store_id AND dim_store.org_id = dim_org.org_id" in text
-    assert "GROUP BY dim_org.org_name" in text
-    assert "先 WHERE dim_org.level = 2" in text
-    assert "先 WHERE dim_org.level = 3" in text
+    assert "两跳上卷：dws_store_day.store_id = dim_store.store_id" in text
+    assert "JOIN dim_org c ON dim_store.org_id = c.org_id" in text
+    assert "JOIN dim_org anc ON anc.level = 2 AND c.path LIKE CONCAT(anc.path, '%')" in text
+    assert "JOIN dim_org anc ON anc.level = 3 AND c.path LIKE CONCAT(anc.path, '%')" in text
+    assert "GROUP BY anc.org_name" in text
+    assert "不可直接 WHERE dim_org.level = 2" in text
+    assert "不可直接 WHERE dim_org.level = 3" in text
+    # 旧写法（恒 0 行的根因）不得再出现
+    assert "先 WHERE dim_org.level" not in text
+    assert "GROUP BY dim_org.org_name" not in text
+
+
+def test_join_hint_rollup_without_fact_table():
+    """table=None 的通用分支也要给正确写法（入口键 + 两跳上卷），同样不得带「先 WHERE level」。"""
+    text = dimension_section("GMV", None)
+    assert "入口键：" in text
+    assert "两跳上卷：事实表.store_id = dim_store.store_id" in text
+    assert "JOIN dim_org c ON dim_store.org_id = c.org_id" in text
+    assert "JOIN dim_org anc ON anc.level = 2 AND c.path LIKE CONCAT(anc.path, '%')" in text
+    assert "JOIN dim_org anc ON anc.level = 3 AND c.path LIKE CONCAT(anc.path, '%')" in text
+    assert "GROUP BY anc.org_name" in text
+    assert "先 WHERE dim_org.level" not in text
+    # 门店/城市仍走「入口键 → dim_store.store_id；GROUP BY ...」
+    assert "→ dim_store.store_id；GROUP BY dim_store.store_id" in text
 
 
 def test_dimension_section_without_fact_table_gives_generic_hint():
@@ -119,3 +146,98 @@ def test_dimension_path_points_to_existing_file():
     """声明文件必须真实存在且在 conf/ 下（构建期校验读的就是它）。"""
     assert DIMENSION_PATH.exists(), f"声明文件不存在：{DIMENSION_PATH}"
     assert DIMENSION_PATH.parent.name == "conf"
+
+
+# ==================== rollup 合法性校验 ====================
+
+
+@pytest.fixture
+def temp_declaration(tmp_path, monkeypatch):
+    """临时替换 DIMENSION_PATH；用完清缓存还原真实声明。"""
+    from app.agent import dimension_map
+
+    def _install(text: str):
+        p = tmp_path / "dimension.yaml"
+        p.write_text(text, encoding="utf-8")
+        monkeypatch.setattr(dimension_map, "DIMENSION_PATH", p)
+        dimension_map.load_dimensions.cache_clear()
+        return p
+
+    yield _install
+    monkeypatch.undo()
+    dimension_map.load_dimensions.cache_clear()
+
+
+_ROLLUP_BASE = """
+dimensions:
+  - name: 大区
+    dim_table: dim_org
+    dim_key: org_id
+    value_column: org_name
+    rollup:
+      from_level: 4
+      to_level: {to_level}
+      "on": path_prefix
+    fact_key:
+      fact_order: store_id
+    redundant: {{}}
+    bridge:
+      table: dim_store
+      fact_column: store_id
+      dim_column: org_id
+metric_overrides: {{}}
+"""
+
+
+def test_rollup_valid_declaration_loads(temp_declaration):
+    """合法 rollup（from_level 4 > to_level 2）能加载，dim_filter 为空。"""
+    from app.agent.dimension_map import load_dimensions
+
+    temp_declaration(_ROLLUP_BASE.format(to_level=2))
+    d = load_dimensions()["dimensions"][0]
+    assert d["rollup"] == {"from_level": 4, "to_level": 2, "on": "path_prefix"}
+    assert d["dim_filter"] == {}
+
+
+def test_rollup_invalid_levels_rejected(temp_declaration):
+    """from_level <= to_level、越界、缺 on、与 dim_filter 并存 → 均 raise。"""
+    from app.agent.dimension_map import DimensionDeclarationError, load_dimensions
+
+    # from_level(4) <= to_level(4)：不是「上卷」
+    temp_declaration(_ROLLUP_BASE.format(to_level=4))
+    with pytest.raises(DimensionDeclarationError):
+        load_dimensions()
+
+    # to_level 越界（5 不在 1..4）
+    temp_declaration(_ROLLUP_BASE.format(to_level=5))
+    with pytest.raises(DimensionDeclarationError):
+        load_dimensions()
+
+    # 缺 on
+    temp_declaration(
+        _ROLLUP_BASE.format(to_level=2).replace('      "on": path_prefix\n', "")
+    )
+    with pytest.raises(DimensionDeclarationError):
+        load_dimensions()
+
+    # rollup 与 dim_filter 互斥
+    both = _ROLLUP_BASE.format(to_level=2).replace(
+        "    rollup:", "    dim_filter:\n      level: 2\n    rollup:"
+    )
+    temp_declaration(both)
+    with pytest.raises(DimensionDeclarationError):
+        load_dimensions()
+
+
+def test_dim_params_reads_rollup_to_level(temp_declaration):
+    """plan_analysis._dim_params() 的 level 从 rollup.to_level 读，不再硬编码 2/3。"""
+    from app.agent.nodes.plan_analysis import _dim_params
+
+    # 真实声明：大区 2 / 省区 3
+    assert "anc.level = 2" in _dim_params("大区")["join_sql"]
+    assert "anc.level = 3" in _dim_params("省区")["join_sql"]
+
+    # 换一份 to_level=1 的临时声明（大区 → 祖先到总部层）→ 必须跟着变
+    temp_declaration(_ROLLUP_BASE.format(to_level=1))
+    assert "anc.level = 1" in _dim_params("大区")["join_sql"]
+    assert "anc.level = 2" not in _dim_params("大区")["join_sql"]

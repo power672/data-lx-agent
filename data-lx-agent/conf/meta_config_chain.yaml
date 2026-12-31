@@ -13,7 +13,7 @@ tables:
       - { name: org_type,  role: dimension,    description: 组织类型：总部/大区/省区/城市（level 1~4，无门店类型）。, alias: [组织类型, 层级类型], sync: true }
       - { name: parent_id, role: foreign_key,  description: 父节点ID，仅表达树结构；下属门店不直接挂在其下，勿用 parent_id 过滤门店。, alias: [上级组织, 父节点ID], sync: false }
       - { name: path,      role: dimension,    description: 组织路径，前缀匹配取某节点下全部下属门店，如 o.path LIKE '/HQ/R01/%' 表示华东大区全部门店。, alias: [组织路径, 辖区路径], sync: false }
-      - { name: level,     role: dimension,    description: 组织层级序号，1 总部到 5 门店。, alias: [层级, 组织层级], sync: false }
+      - { name: level,     role: dimension,    description: 组织层级序号，1 总部到 4 城市（无门店层）。, alias: [层级, 组织层级], sync: false }
 
   - name: dim_store
     role: dim

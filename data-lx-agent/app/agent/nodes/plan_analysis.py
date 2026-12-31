@@ -61,6 +61,11 @@
 `conf/dimension.yaml` 里给这两条加了「⚠️ 未实现，不要直接使用本条的 dim_filter」
 的注释，并在 roadmap/11 记待升级项——声明与实际的不一致要单独处理，
 不在本变更里夹带。
+
+> 2026-12-31 `dimension-rollup` 变更已修：大区/省区声明改成
+> `rollup: {from_level: 4, to_level: 2|3, on: path_prefix}`，
+> `_dim_params()` 的 level 改为读 `rollup.to_level`（不再硬编码 2/3）；
+> 【可切维度】段由 `dimension_map._join_hint()` 渲染为「两跳上卷」正确写法。
 """
 
 from langgraph.runtime import Runtime
@@ -273,7 +278,15 @@ def _dim_params(dim_name: str) -> dict:
             "extra_where": None,
         }
     if dim_name in ("大区", "省区"):
-        level = 2 if dim_name == "大区" else 3
+        # level 从 conf/dimension.yaml 的 rollup.to_level 读（dimension-rollup 变更）：
+        # 声明是唯一真相，这里不再硬编码 2/3，避免两处漂。
+        dim = next((d for d in load_dimensions()["dimensions"] if d["name"] == dim_name), None)
+        rollup = (dim or {}).get("rollup") or {}
+        if "to_level" in rollup:
+            level = rollup["to_level"]
+        else:
+            # 旧 yaml 无 rollup 声明时的兜底（大区 level=2 / 省区 level=3）
+            level = 2 if dim_name == "大区" else 3
         return {
             "dim_expr": "anc.org_name",
             "dim_key": "anc.org_name",
