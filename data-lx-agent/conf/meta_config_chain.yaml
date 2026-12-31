@@ -318,7 +318,7 @@ metrics:
     visible_roles: [ hq, region ]
     version: 1
     enabled: false
-    disabled_reason: dim_store.close_date 全为 NULL；补数后应重新启用
+    disabled_reason: L1 已有闭店数据；口径 / 评测未验收，暂不启用（见 roadmap/11）
 
   - name: topsku_concentration
     description: TopSKU 集中度，口径 Top10 SKU 金额 / 总金额，单位 %，粒度月。

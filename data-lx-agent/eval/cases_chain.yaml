@@ -16,7 +16,7 @@
     SELECT s.store_name, ROUND(SUM(f.order_amount),2) g FROM dw.fact_order f
     JOIN dw.dim_store s ON f.store_id=s.store_id
     WHERE s.city='长沙' AND f.date_id BETWEEN 20261101 AND 20261130
-    GROUP BY s.store_name ORDER BY g DESC LIMIT 3;
+    GROUP BY s.store_id, s.store_name ORDER BY g DESC LIMIT 3;
 
 - id: C02
   category: chain
@@ -778,13 +778,18 @@
   judge: empty
   expect_outcome: empty
   enforcement: warn
-  question: 2026 年第三季度全国销售额是多少
+  # ⚠️ 2026-12-30 · L1 数据升级（l1-data-upgrade）：
+  # 原问「2026 年第三季度」（7-9 月）在 L0（20261109~20261208）下为空是
+  # 「数据范围外」；L1 窗口 2026-09-10 ~ 12-08 **覆盖了 9 月 10-30 日**，
+  # Q3 会变非空 → empty 判据必 FAIL。所以整条（问句 + gold 日期）挪到
+  # L1 之前：**2025 年第三季度**（L0 / L1 都覆盖不到，恒为空）。
+  question: 2025 年第三季度全国销售额是多少
   as_of: "2026-12-08"
   known_fail: false
   # G5 时间词（eval-coverage-2 丙批 3.3）：「上季度」→ 落到空区间。
   #
   # ⚠️ 原计划问「上季度」，as_of=12-08 → 上季度 = 2026 Q3（7-9 月）。
-  # **实测该区间零数据**：
+  # **实测该区间零数据**（L0 时）：
   #   SELECT COUNT(*) FROM fact_order WHERE date_id BETWEEN 20260701 AND 20260930;
   #   → 0
   # 数据只覆盖 20261109~20261208，Q3 完全在范围外。
@@ -793,7 +798,7 @@
   # 这与 C35（问 2024 年）同一条原则，但考的时间词形态不同：
   # C35 是「显式年份+月份」，本条是「季度」这个相对时间词。
   #
-  # 问句用「2026 年第三季度」而不是「上季度」：
+  # 问句用「2025 年第三季度」而不是「上季度」：
   # 「上季度」依赖 as_of 的解析，若 resolve_time 不认「上季度」，
   # 失败原因是「时间词没解析」而不是「空区间」，考点就混了。
   # 写显式季度，把变量锁在「季度区间 → 空」这一件事上。
@@ -803,7 +808,7 @@
   gold_sql: >
     SELECT ROUND(SUM(order_amount), 2)
     FROM dw.fact_order
-    WHERE date_id BETWEEN 20260701 AND 20260930;
+    WHERE date_id BETWEEN 20250701 AND 20250930;
 
 - id: C39
   category: chain

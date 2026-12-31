@@ -209,6 +209,44 @@ RESULTS_DIR = Path(__file__).resolve().parent / 'results'
 RESULTS_DIR.mkdir(exist_ok=True)
 
 
+# 数据档位：从 manifest.json 读「哪个档」+ 文件 sha256（结果 JSON 顶层落
+# `data_profile` / `data_version`，让「这次评测跑在哪份数据上」可回查）。
+# 优先级：环境变量 EVAL_MANIFEST 指定 > data/chain_l1 > data/chain_l0。
+# 找不到 manifest 时返回 (None, None)，**不阻断评测**——这是标注信息，
+# 不该因为文件挪了位置就让整轮评测跑不起来。
+DATA_DIR = Path(__file__).resolve().parents[1] / 'data'
+_MANIFEST_CANDIDATES = ('chain_l1', 'chain_l0')
+
+
+def _load_data_profile():
+    """返回 (data_profile, data_version)。
+
+    data_profile: 'L1' / 'L0'（由 manifest 所在目录名推出）
+    data_version: manifest.json 的 sha256（16 进制全长）
+    """
+    import hashlib
+    import os
+
+    env = os.environ.get('EVAL_MANIFEST')
+    candidate = Path(env) if env else None
+    if candidate is None:
+        for name in _MANIFEST_CANDIDATES:
+            p = DATA_DIR / name / 'manifest.json'
+            if p.is_file():
+                candidate = p
+                break
+    if candidate is None or not candidate.is_file():
+        return None, None
+    raw = candidate.read_bytes()
+    version = hashlib.sha256(raw).hexdigest()
+    # 目录名 chain_l1 → L1；不规范的路径只写 None（不猜）
+    profile = None
+    m = re.search(r'chain_(l\d)', candidate.parent.name)
+    if m:
+        profile = m.group(1).upper()
+    return profile, version
+
+
 def _is_number(v) -> bool:
     if isinstance(v, bool):
         return False
@@ -1653,8 +1691,13 @@ def _print_report(records):
     pass_caret_k = sum(1 for r in _caret
                        if r.get('round_marks') and all(r['round_marks']))
 
+    data_profile, data_version = _load_data_profile()
     out = {
         'run_at': datetime.now().isoformat(),
+        # 数据版本（2026-12-30 · l1-data-upgrade）：这次评测跑在哪份数据上。
+        # 只标注、不参与任何判定；manifest 找不到时为 None。
+        'data_profile': data_profile,
+        'data_version': data_version,
         'runs': runs,
         'total': total,
         'passed': passed,
