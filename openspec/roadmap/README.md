@@ -11,7 +11,7 @@
 | **路线 + 脚印** | [`03-迭代路线图与明细.md`](03-迭代路线图与明细.md) | 46 个迭代项逐项带「状态 / 证据」；末尾「执行进度（2026-12-30）」「设计演进（经验沉淀）」。**2026-12-30 起是活文档** |
 | **当初怎么设计** | 专题设计（**历史，不是现状**） | 逐份一行，见下表 |
 | **规则 / 验收** | [`07`](07-设计与评审机制.md) / [`13`](13-新项目开工清单.md) / [`06`](06-落地执行清单.md) / [`15`](15-AI协作失效模式.md) / [`14`](14-文档同步对照.md) | 分工·交付格式·归档流程 / 通用判据 / 验收命令 / 失效模式 / 文档同步对照 |
-| **变更史** | [`openspec/changes/archive/`](../changes/archive/) | 86 个归档变更；时间线见本文 §二 |
+| **变更史** | [`openspec/changes/archive/`](../changes/archive/) | 87 个归档变更；时间线见本文 §二 |
 
 ### 当初怎么设计（专题设计，**历史，不是现状**）
 
@@ -33,7 +33,7 @@
 
 ---
 
-## 二、迭代时间线（86 个归档变更）
+## 二、迭代时间线（87 个归档变更）
 
 ### 阶段一：2026-12-05 · 初建期（16 个）
 
@@ -65,7 +65,7 @@
 `baseline-consistency`（eval 退出码、recall 异常隔离、5 条探针）、
 `openspec-compliance`（9 份基线改写为 Requirement/Scenario，`archive` 可用）
 
-### 阶段四：2026-12-11 ~ 12-31 · 工具治理与权限加固（62 个）
+### 阶段四：2026-12-11 ~ 12-31 · 工具治理与权限加固（63 个）
 
 把"靠人"的地方变成"靠机器"：
 
@@ -131,9 +131,10 @@
 `l1-data-upgrade`（数据档位 L0 → L1：`--stores 300 --days 90 --orders-per-day 300 --end-date 20261208`，2026-09-10 ~ 12-08；**975 万单（9,747,652）/ 4,478 万行（44,784,840）**；285 营业 / 15 闭店；`dws_store_day` 25,650 行；造数 3,439 s（57m20s）；`manifest.json` sha256 `0f9a8b5b…e010`；知识库清空重建（`table_info` 10 / `column_info` 72 / `value_info` 358 / `metric_info` 24 / `column_metric` 45，`closure_rate` 改「L1 已有闭店数据；口径 / 评测未验收，暂不启用」）；全量评测 `--runs 3`（1h30m55s，结果落盘顶层加 `data_profile` / `data_version`）→ **pass@3 38/41（92.7%）· pass^3 32/40 · 未测 1（C11 partial）· flaky 5**，3 条失败归因为数据量变化非回归（C08/C33 明细月度聚合撞 60s 超时 3024；C26 坪效公式分母含 15 家闭店面积 101.39 vs gold 106.13），决策本轮不修；三态 55/23/0 与 pytest 435 不变）
 `sales-per-sqm-denominator`（坪效 `sales_per_sqm` formula 分母：`(SELECT SUM(area_sqm) FROM dw.dim_store)` 含 15 家已闭店面积 40,890㎡ → 101.39（gold 只算本期有数据的 285 店 → 106.1291）；按「分母与分子同源」改为「本期有数据的门店」子查询 `(SELECT SUM(dw.dim_store.area_sqm) FROM dw.dim_store WHERE dw.dim_store.store_id IN (SELECT DISTINCT store_id FROM dw.dws_store_day WHERE date_id BETWEEN 本期起 AND 本期止))`（不写死 285），description 补「门店面积同样只算本期有数据的门店，不得用全表 SUM(area_sqm)（会把已闭店面积算进去）」；⚠️ 子查询首版用短别名 `s` 撞 `metric-governance#指标口径（formula）` 验证器（BROKEN 实际=1 期望=0）→ 改全限定列名解决，未改验证器；重建知识库（2m20s）→ C26 单独重测 **3/3**（`eval/results/20261231-093913.json`）；改 `conf/meta_config_chain.yaml` 仅 sales_per_sqm + 2 个测试夹具 + 文档；零 spec delta，三态 55/23/0/78 不变）
 `l1-capability-probe`（L1 能力探测：`eval/cases_explore.yaml` 15 条 P01–P14 + P04b，**不进 42 条基线 / 不进 GATE / 不进 pass@k**；M3 无稳定选错表 → 触发条件未满足；M5 规模面触发（明细月度聚合 60s 超时 / KB 无 `dws_store_cate_day`）；dimension 层级触发（P09/M5-3 大区筛选空，`dimension.yaml` level=2 声明与实物不符）；`--runs 3` 那轮被 LLM 端点故障污染（r2 15/15 `Connection error.`，r1 多条 `Request timed out.`）→ 不作能力数字，有效轮 r0/r1 观察见 `openspec/changes/archive/2026-12-31-l1-capability-probe/report.md`）
+`dimension-rollup`（dimension.yaml 大区/省区声明改 `rollup: {from_level: 4, to_level: 2|3, on: path_prefix}` 两跳上卷（旧 `dim_filter: {level: 2|3}` 因门店全挂 level=4 恒 0 行）→ 修【可切维度】段渲染（`_join_hint` 两跳上卷写法）；`store_join` 下沉 `_dim_params()` 读 `rollup.to_level` 不再硬编码 2/3；`load_dimensions` 加 rollup 合法性校验；`meta_config_chain.yaml:16` level 描述「1 总部到 5 门店」→「1 总部到 4 城市（无门店层）」并重建知识库；P09 `--runs 3` 3/3；M5-3 不再空但走 `fact_order_line` 仍 3024 超时（不属本变更）；回归 C28/C41/C42 3/3；记 fanout_guard 误拦一行；零 spec delta；pytest 435→439；三态 55/23/0/78 不变）
 
-> **交叉校验**：16 + 4 + 4 + 62 = **86**，与 §二 标题的「86 个归档变更」
-> 及 `openspec/changes/archive/` 的实际目录数一致（2026-12-31 实查 = 86）。
+> **交叉校验**：16 + 4 + 4 + 63 = **87**，与 §二 标题的「87 个归档变更」
+> 及 `openspec/changes/archive/` 的实际目录数一致（2026-12-31 实查 = 87）。
 > ⚠️ 阶段四标题原写 50，实际正文列了 51 条（标题与正文差了 1，长期未被发现）；补齐新变更后统一为 58。
 
 ---

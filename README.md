@@ -90,7 +90,7 @@ openspec/               规格驱动开发（SDD）的全部产物
 │                       conversation-storage / eval-contract / retrieval-contract /
 │                       metric-governance / org-scope-auth / semantic-slots /
 │                       result-invariants）
-└── changes/archive/    86 个已完成变更（含验收结论）；进行中 1（dimension-rollup）
+└── changes/archive/    87 个已完成变更（含验收结论）；进行中 0
 
 data-lx-agent/
 ├── app/                agent / api / clients / core / models / repositories / services
