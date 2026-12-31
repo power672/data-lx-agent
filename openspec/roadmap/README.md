@@ -11,7 +11,7 @@
 | **路线 + 脚印** | [`03-迭代路线图与明细.md`](03-迭代路线图与明细.md) | 46 个迭代项逐项带「状态 / 证据」；末尾「执行进度（2026-12-30）」「设计演进（经验沉淀）」。**2026-12-30 起是活文档** |
 | **当初怎么设计** | 专题设计（**历史，不是现状**） | 逐份一行，见下表 |
 | **规则 / 验收** | [`07`](07-设计与评审机制.md) / [`13`](13-新项目开工清单.md) / [`06`](06-落地执行清单.md) / [`15`](15-AI协作失效模式.md) / [`14`](14-文档同步对照.md) | 分工·交付格式·归档流程 / 通用判据 / 验收命令 / 失效模式 / 文档同步对照 |
-| **变更史** | [`openspec/changes/archive/`](../changes/archive/) | 83 个归档变更；时间线见本文 §二 |
+| **变更史** | [`openspec/changes/archive/`](../changes/archive/) | 84 个归档变更；时间线见本文 §二 |
 
 ### 当初怎么设计（专题设计，**历史，不是现状**）
 
@@ -33,7 +33,7 @@
 
 ---
 
-## 二、迭代时间线（83 个归档变更）
+## 二、迭代时间线（84 个归档变更）
 
 ### 阶段一：2026-12-05 · 初建期（16 个）
 
@@ -65,7 +65,7 @@
 `baseline-consistency`（eval 退出码、recall 异常隔离、5 条探针）、
 `openspec-compliance`（9 份基线改写为 Requirement/Scenario，`archive` 可用）
 
-### 阶段四：2026-12-11 ~ 12-30 · 工具治理与权限加固（59 个）
+### 阶段四：2026-12-11 ~ 12-31 · 工具治理与权限加固（60 个）
 
 把"靠人"的地方变成"靠机器"：
 
@@ -128,9 +128,10 @@
 `retrieval-contract-tests`（`retrieval-contract` 3 条需求 UNMAPPED → MAPPED：融合规则 5 条 + 三路缺一不可 5 条（3 路 parametrize，collect 7 条）+ 三路召回参数 3 条，共 13 个 `def test_`（collect 15 条），纯假件不连 Qdrant/ES，**每条附反证**；`spec_verifiers.yaml` 三条改 `pytest_collects` + `node_ids` 逐条点名，note 写清边界（三路缺一不可只测「降级不静默」；三路召回参数为 partial——「改动须走变更规则 / 三轮评测」= Inspection 不在判据内）；`L0_MAP` 的「三路缺一不可」改指 `test_retrieval_contract(13)`；零 delta；三态 50/24/4 → **53/24/1**、单测 400 → 415）、
 `script-exit-zero-check`（`check_evidence` 新增 check 类型 `script_exit_zero`：跑命令断言退出码 0（`cmd` 必填非空 `list[str]`、`cwd` 可选、`timeout_s` 默认 120、不走 shell；exit 0 → PASS，exit≠0/超时/找不到命令/非法配置 → BROKEN 带 exit code + 输出尾部截断）；新增单测 `tests/test_check_evidence_script_exit_zero.py` 15 条；`semantic-slots#节点契约一致` 由 `no_machine_check` 改 `script_exit_zero`（`cmd: [uv, run, python, app/scripts/check_graph_manifest.py]`，`cwd: data-lx-agent`，实测 exit 0）；零 delta；三态 53/24/1 → **54/23/1**、单测 415 → 430）
 `frontend-contract-tests`（`conversation-storage#前端契约` 补 7 条前端测试：`frontend/src/lib/session.test.ts` 4 条 node 纯函数（`dwx_thread_id` 键 / 已有键不覆盖 / `setThreadId` / 幂等）+ `frontend/src/App.test.tsx` 3 条 jsdom Scenario（切会话先 `abort` 再写 `dwx_thread_id` 再 `fetch` 目标会话再 `restore`；`newThread` 同构）；装 `jsdom ^31.3.0` + `@testing-library/react ^16.3.3`（devDeps），`vite.config.ts` include 改 `src/**/*.test.{ts,tsx}`（全局 node，Scenario 用文件头 `// @vitest-environment jsdom` per-file）；登记 `script_exit_zero`（`cmd: [node, node_modules/vitest/vitest.mjs, run]`、`cwd: data-lx-agent/frontend`、`timeout_s: 180`；不用 `[npm, run, test]`：Windows 上 `npm` 是 `npm.cmd`，不带 shell 的 `subprocess.run` 实测抛 FileNotFoundError）；反证：删 `handleSelect` 的 `abort()` → App.test 红、改 `session.ts` 的 `KEY` → session.test 4 条全红；零 delta；三态 54/23/1 → **55/23/0**、UNMAPPED 归零；前端 vitest 11 passed（原 4 + 新 7），pytest 仍 430）
+`l1-data-upgrade`（数据档位 L0 → L1：`--stores 300 --days 90 --orders-per-day 300 --end-date 20261208`，2026-09-10 ~ 12-08；**975 万单（9,747,652）/ 4,478 万行（44,784,840）**；285 营业 / 15 闭店；`dws_store_day` 25,650 行；造数 3,439 s（57m20s）；`manifest.json` sha256 `0f9a8b5b…e010`；知识库清空重建（`table_info` 10 / `column_info` 72 / `value_info` 358 / `metric_info` 24 / `column_metric` 45，`closure_rate` 改「L1 已有闭店数据；口径 / 评测未验收，暂不启用」）；全量评测 `--runs 3`（1h30m55s，结果落盘顶层加 `data_profile` / `data_version`）→ **pass@3 38/41（92.7%）· pass^3 32/40 · 未测 1（C11 partial）· flaky 5**，3 条失败归因为数据量变化非回归（C08/C33 明细月度聚合撞 60s 超时 3024；C26 坪效公式分母含 15 家闭店面积 101.39 vs gold 106.13），决策本轮不修；三态 55/23/0 与 pytest 435 不变）
 
-> **交叉校验**：16 + 4 + 4 + 59 = **83**，与 §二 标题的「83 个归档变更」
-> 及 `openspec/changes/archive/` 的实际目录数一致（2026-12-30 实查 = 83）。
+> **交叉校验**：16 + 4 + 4 + 60 = **84**，与 §二 标题的「84 个归档变更」
+> 及 `openspec/changes/archive/` 的实际目录数一致（2026-12-31 实查 = 84）。
 > ⚠️ 阶段四标题原写 50，实际正文列了 51 条（标题与正文差了 1，长期未被发现）；补齐新变更后统一为 58。
 
 ---
