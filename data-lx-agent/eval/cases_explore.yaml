@@ -1,0 +1,237 @@
+# 能力探测集（L1 解锁的问句类）—— l1-capability-probe
+#
+# ⚠️ 这不是 42 条基线的一部分：
+#   - 不进 GATE（跑时带 --limit 99 → 输出 [GATE] SKIP (subset) → exit 0）
+#   - 不进 pass@k / 不进 42 条分母 / 不参与任何门禁数字
+#   - 单独记录，见 openspec/changes/l1-capability-probe/report.md
+#   - 期望值一律现场执行 gold_sql 得到，不硬编码
+#
+# as_of 统一 2026-12-09；category 统一 explore；enforcement 统一 warn。
+# 每条都写明「为什么 L0（100 店 × 30 天 20261109~20261208）问不了、L1 才行」。
+
+- id: P01
+  category: explore
+  judge: exact
+  expect_outcome: data
+  enforcement: warn
+  question: 2026 年 11 月销售额比 10 月涨了百分之多少
+  as_of: "2026-12-09"
+  known_fail: false
+  gold_sql: >
+    SELECT ROUND((a.g - b.g) / b.g * 100, 2) AS pct
+    FROM (SELECT SUM(gmv) g FROM dw.ads_store_month WHERE month_key = '2026-11') a,
+         (SELECT SUM(gmv) g FROM dw.ads_store_month WHERE month_key = '2026-10') b;
+
+- id: P02
+  category: explore
+  judge: exact
+  expect_outcome: data
+  enforcement: warn
+  question: 2026 年 10 月 1 日到 12 月 8 日全国销售额是多少
+  as_of: "2026-12-09"
+  known_fail: false
+  gold_sql: >
+    SELECT ROUND(SUM(gmv), 2)
+    FROM dw.ads_store_month
+    WHERE month_key IN ('2026-10', '2026-11', '2026-12');
+
+- id: P03
+  category: explore
+  judge: exact
+  expect_outcome: data
+  enforcement: warn
+  question: 2026 年国庆假期（10 月 1 日到 3 日）的日均销售额比 9 月日均高百分之多少
+  as_of: "2026-12-09"
+  known_fail: false
+  gold_sql: >
+    SELECT ROUND((a.avg_day - b.avg_day) / b.avg_day * 100, 2)
+    FROM (SELECT SUM(gmv) / COUNT(DISTINCT date_id) avg_day
+          FROM dw.dws_store_day WHERE date_id BETWEEN 20261001 AND 20261003) a,
+         (SELECT SUM(gmv) / COUNT(DISTINCT date_id) avg_day
+          FROM dw.dws_store_day WHERE date_id BETWEEN 20260901 AND 20260930) b;
+
+- id: P04
+  category: explore
+  judge: exact
+  expect_outcome: data
+  enforcement: warn
+  question: 2026 年 11 月促销日的日均销售额比非促销日高多少元
+  as_of: "2026-12-09"
+  known_fail: false
+  gold_sql: >
+    SELECT ROUND(AVG(CASE WHEN d.is_promotion = 1 THEN x.g END)
+               - AVG(CASE WHEN d.is_promotion = 0 THEN x.g END), 2)
+    FROM (SELECT date_id, SUM(gmv) g FROM dw.dws_store_day
+          WHERE date_id BETWEEN 20261101 AND 20261130 GROUP BY date_id) x
+    JOIN dw.dim_date d ON x.date_id = d.date_id;
+
+- id: P04b
+  category: explore
+  judge: exact
+  expect_outcome: data
+  enforcement: warn
+  question: 2026 年 11 月会员日当天销售额比当月非促销日日均高多少元
+  as_of: "2026-12-09"
+  known_fail: false
+  gold_sql: >
+    SELECT ROUND((SELECT SUM(gmv) FROM dw.dws_store_day WHERE date_id = 20261108)
+               - (SELECT AVG(g) FROM (
+                    SELECT date_id, SUM(gmv) g FROM dw.dws_store_day
+                    WHERE date_id BETWEEN 20261101 AND 20261130
+                      AND date_id NOT IN (20261108, 20261111)
+                    GROUP BY date_id) t), 2);
+
+- id: P05
+  category: explore
+  judge: exact
+  expect_outcome: data
+  enforcement: warn
+  question: 2026 年 11 月 2 日到 11 月 22 日连续三周每周销售额都在下滑的门店有多少家
+  as_of: "2026-12-09"
+  known_fail: false
+  gold_sql: >
+    SELECT COUNT(*) FROM (
+      SELECT s.store_id,
+        SUM(CASE WHEN d.week_key = '2026-W45' THEN s.gmv END) w45,
+        SUM(CASE WHEN d.week_key = '2026-W46' THEN s.gmv END) w46,
+        SUM(CASE WHEN d.week_key = '2026-W47' THEN s.gmv END) w47
+      FROM dw.dws_store_day s JOIN dw.dim_date d ON s.date_id = d.date_id
+      WHERE d.week_key IN ('2026-W45', '2026-W46', '2026-W47')
+      GROUP BY s.store_id) t
+    WHERE w45 > w46 AND w46 > w47;
+
+- id: P06
+  category: explore
+  judge: exact
+  expect_outcome: data
+  enforcement: warn
+  question: 2026 年 11 月销售额最高的那一周卖了多少钱
+  as_of: "2026-12-09"
+  known_fail: false
+  gold_sql: >
+    SELECT ROUND(SUM(s.gmv), 2) g
+    FROM dw.dws_store_day s JOIN dw.dim_date d ON s.date_id = d.date_id
+    WHERE d.month_key = '2026-11'
+    GROUP BY d.week_key ORDER BY g DESC LIMIT 1;
+
+- id: P07
+  category: explore
+  judge: ranking
+  expect_outcome: data
+  enforcement: warn
+  question: 2026 年 11 月四个完整的自然周，每周销售额从高到低分别是多少
+  as_of: "2026-12-09"
+  known_fail: false
+  gold_sql: >
+    SELECT d.week_key, ROUND(SUM(s.gmv), 2) g
+    FROM dw.dws_store_day s JOIN dw.dim_date d ON s.date_id = d.date_id
+    WHERE d.date_id BETWEEN 20261102 AND 20261129
+    GROUP BY d.week_key ORDER BY g DESC;
+
+- id: P08
+  category: explore
+  judge: ranking
+  expect_outcome: data
+  enforcement: warn
+  question: 2026 年 11 月华东大区销售额排名前 5 的城市
+  as_of: "2026-12-09"
+  known_fail: false
+  gold_sql: >
+    SELECT st.city, ROUND(SUM(d.gmv), 2) g
+    FROM dw.dws_store_day d JOIN dw.dim_store st ON d.store_id = st.store_id
+    JOIN dw.dim_org o ON st.org_id = o.org_id
+    WHERE o.path LIKE '/HQ/R01/%' AND d.date_id BETWEEN 20261101 AND 20261130
+    GROUP BY st.city ORDER BY g DESC LIMIT 5;
+
+- id: P09
+  category: explore
+  judge: ranking
+  expect_outcome: data
+  enforcement: warn
+  question: 2026 年 11 月全国五大区销售额从高到低排名
+  as_of: "2026-12-09"
+  known_fail: false
+  gold_sql: >
+    SELECT CASE WHEN o.path LIKE '/HQ/R01/%' THEN '华东'
+                WHEN o.path LIKE '/HQ/R02/%' THEN '华南'
+                WHEN o.path LIKE '/HQ/R03/%' THEN '华中'
+                WHEN o.path LIKE '/HQ/R04/%' THEN '西南'
+                ELSE '华北' END AS region,
+           ROUND(SUM(d.gmv), 2) g
+    FROM dw.dws_store_day d JOIN dw.dim_store s ON d.store_id = s.store_id
+    JOIN dw.dim_org o ON s.org_id = o.org_id
+    WHERE d.date_id BETWEEN 20261101 AND 20261130
+    GROUP BY region ORDER BY g DESC;
+
+- id: P10
+  category: explore
+  judge: ranking
+  expect_outcome: data
+  enforcement: warn
+  question: 2026 年 11 月华东大区卖得最好的三个品类
+  as_of: "2026-12-09"
+  known_fail: false
+  gold_sql: >
+    SELECT c.category_l1, ROUND(SUM(c.gmv), 2) g
+    FROM dw.dws_store_cate_day c JOIN dw.dim_store s ON c.store_id = s.store_id
+    JOIN dw.dim_org o ON s.org_id = o.org_id
+    WHERE o.path LIKE '/HQ/R01/%' AND c.date_id BETWEEN 20261101 AND 20261130
+    GROUP BY c.category_l1 ORDER BY g DESC LIMIT 3;
+
+- id: P11
+  category: explore
+  judge: ranking
+  expect_outcome: data
+  enforcement: warn
+  question: 2026 年 11 月比 10 月销售额增长最多的三个品类
+  as_of: "2026-12-09"
+  known_fail: false
+  gold_sql: >
+    SELECT c.category_l1,
+           ROUND(SUM(CASE WHEN c.date_id BETWEEN 20261101 AND 20261130 THEN c.gmv END)
+               - SUM(CASE WHEN c.date_id BETWEEN 20261001 AND 20261031 THEN c.gmv END), 2) AS inc
+    FROM dw.dws_store_cate_day c
+    WHERE c.date_id BETWEEN 20261001 AND 20261130
+    GROUP BY c.category_l1 ORDER BY inc DESC LIMIT 3;
+
+- id: P12
+  category: explore
+  judge: exact
+  expect_outcome: data
+  enforcement: warn
+  question: 2026 年 11 月线上渠道销售额占比多少
+  as_of: "2026-12-09"
+  known_fail: false
+  gold_sql: >
+    SELECT ROUND(SUM(CASE WHEN c.channel_type = '线上' THEN f.order_amount ELSE 0 END)
+               / SUM(f.order_amount) * 100, 2)
+    FROM dw.fact_order f JOIN dw.dim_channel c ON f.channel_id = c.channel_id
+    WHERE f.date_id BETWEEN 20261101 AND 20261130;
+
+- id: P13
+  category: explore
+  judge: exact
+  expect_outcome: data
+  enforcement: warn
+  question: 2026 年 11 月加盟店销售额占比多少
+  as_of: "2026-12-09"
+  known_fail: false
+  gold_sql: >
+    SELECT ROUND(SUM(CASE WHEN s.store_type = '加盟' THEN d.gmv END) / SUM(d.gmv) * 100, 2)
+    FROM dw.dws_store_day d JOIN dw.dim_store s ON d.store_id = s.store_id
+    WHERE d.date_id BETWEEN 20261101 AND 20261130;
+
+- id: P14
+  category: explore
+  judge: exact
+  expect_outcome: data
+  enforcement: warn
+  question: 12 月 1 日到 8 日的日均销售额比 11 月日均低百分之多少
+  as_of: "2026-12-09"
+  known_fail: false
+  gold_sql: >
+    SELECT ROUND((b.avg_day - a.avg_day) / b.avg_day * 100, 2)
+    FROM (SELECT SUM(gmv) / COUNT(DISTINCT date_id) avg_day
+          FROM dw.dws_store_day WHERE date_id BETWEEN 20261201 AND 20261208) a,
+         (SELECT SUM(gmv) / COUNT(DISTINCT date_id) avg_day
+          FROM dw.dws_store_day WHERE date_id BETWEEN 20261101 AND 20261130) b;
