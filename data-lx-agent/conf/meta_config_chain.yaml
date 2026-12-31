@@ -188,9 +188,9 @@ metrics:
     enabled: true
 
   - name: sales_per_sqm
-    description: 日均坪效 = 总 GMV ÷ 有数据的营业日数 ÷ 去重后总面积。口径 SUM(dws_store_day.gmv)/COUNT(DISTINCT dws_store_day.date_id)/(SELECT SUM(area_sqm) FROM dw.dim_store)，单位元/㎡/天。分母的天数必须用「表里实际有数据的天数」，不得用自然月天数（DAY(LAST_DAY(...))）。
+    description: 日均坪效 = 总 GMV ÷ 有数据的营业日数 ÷ 本期有数据门店的总面积。口径 SUM(dws_store_day.gmv)/COUNT(DISTINCT dws_store_day.date_id)/(SELECT SUM(dw.dim_store.area_sqm) FROM dw.dim_store WHERE dw.dim_store.store_id IN (SELECT DISTINCT store_id FROM dw.dws_store_day WHERE date_id BETWEEN 本期起 AND 本期止))，单位元/㎡/天。分母的天数必须用「表里实际有数据的天数」，不得用自然月天数（DAY(LAST_DAY(...))）。门店面积同样只算本期有数据的门店，不得用全表 SUM(area_sqm)（会把已闭店面积算进去）。
     alias: [ 坪效, 单位面积销售额, 面积效率, 日均坪效 ]
-    formula: "SUM(dws_store_day.gmv)/COUNT(DISTINCT dws_store_day.date_id)/(SELECT SUM(area_sqm) FROM dw.dim_store)"
+    formula: "SUM(dws_store_day.gmv)/COUNT(DISTINCT dws_store_day.date_id)/(SELECT SUM(dw.dim_store.area_sqm) FROM dw.dim_store WHERE dw.dim_store.store_id IN (SELECT DISTINCT store_id FROM dw.dws_store_day WHERE date_id BETWEEN 本期起 AND 本期止))（分母面积只算本期有数据的门店，与分子同源；不得用全表 SUM(area_sqm)）"
     unit: 元/㎡/天
     relevant_columns: [ dws_store_day.gmv, dws_store_day.date_id, dim_store.area_sqm ]
     visible_roles: [ hq, region, area ]

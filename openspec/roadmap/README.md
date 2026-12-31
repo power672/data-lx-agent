@@ -183,5 +183,8 @@
 > **L1 换数后（2026-12-30，`eval/results/20261230-220814.json`，顶层 `data_profile=L1`）**
 > 3 条失败均属数据量变化、非回退：C08 / C33 的 gold_sql 在 `fact_order_line`
 > 单月 1,630 万行上全扫、撞 60s `max_execution_time`（3024）；C26 坪效公式分母
-> `SUM(area_sqm)` 含 15 家已闭店门店面积（公式 101.39 vs gold 106.13）。
+> `SUM(area_sqm)` 含 15 家已闭店门店面积（公式 101.39 vs gold 106.13）→ **已由
+> `sales-per-sqm-denominator` 修复**（分母改「本期有数据的门店」同源子查询；
+> 重建知识库后 C26 单独重测 **3/3**，`eval/results/20261231-093913.json`；
+> 全量 38/41 未重跑）。
 > flaky 5 条（C02 / C25 / C30 / C32 / C37 均 2/3；按多轮多数判 PASS 计入分子）。

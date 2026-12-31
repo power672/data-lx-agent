@@ -142,7 +142,7 @@ uv run python -m pytest tests/ -q                    # 守卫单测
 
 当前基线：**42 条护栏用例，L1 数据下 pass@3 38/41（92.7%）· pass^3 32/40 · 未测 1（C11 partial）**（C13 为 known_fail 单独记录，不计入分母；flaky 5 条 C02/C25/C30/C32/C37 均 2/3，按多轮多数判 PASS；42 条分 37 条查询链路 + 5 条权限辖域，其中 C13 属 chain 且为 known_fail，故分母是 chain 36 + scope 5 = 41；结果 JSON 顶层带 `data_profile`/`data_version`）。
 
-L1 换数后的 3 条失败（均非回退，属数据量变化）：C08 / C33 明细月度聚合 gold_sql 60s 超时（`fact_order_line` 单月 1,630 万行全扫；本次实测该 gold_sql 单独跑 32s，评测中受并发与 `max_execution_time=60s` 夹击而 3024）、C26 坪效公式分母含 15 家已闭店面积（公式算 101.39 vs gold 106.13，L0 时全店在营无差）。
+L1 换数后的 3 条失败（均非回退，属数据量变化）：C08 / C33 明细月度聚合 gold_sql 60s 超时（`fact_order_line` 单月 1,630 万行全扫；本次实测该 gold_sql 单独跑 32s，评测中受并发与 `max_execution_time=60s` 夹击而 3024）；C26 坪效公式分母含 15 家已闭店面积（公式算 101.39 vs gold 106.13，L0 时全店在营无差）→ **已由 `sales-per-sqm-denominator` 修复**（分母改「本期有数据的门店」同源子查询，重建知识库后 C26 单独重测 3/3，`eval/results/20261231-093913.json`；全量 38/41 未重跑）。
 
 ```powershell
 cd data-lx-agent

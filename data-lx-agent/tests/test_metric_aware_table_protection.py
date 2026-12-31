@@ -99,7 +99,8 @@ def _sales_per_sqm():
         "alias": ["坪效"],
         "formula": (
             "SUM(dws_store_day.gmv)/COUNT(DISTINCT dws_store_day.date_id)"
-            "/(SELECT SUM(area_sqm) FROM dw.dim_store)"
+            "/(SELECT SUM(dw.dim_store.area_sqm) FROM dw.dim_store WHERE dw.dim_store.store_id IN "
+            "(SELECT DISTINCT store_id FROM dw.dws_store_day WHERE date_id BETWEEN 本期起 AND 本期止))"
         ),
     }
 
